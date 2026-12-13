@@ -1,0 +1,23 @@
+sandboxes:
+
+  python:
+    image: docker.io/library/python@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+    workspace: /srv/agent-workspaces/python
+    memory: 4g
+    cpus: 4
+    pids_limit: 128
+    timeout: 60
+    network: none
+    max_output_bytes: 65536
+
+  rust:
+    image: docker.io/library/rust@sha256:0571742fdbe2bffe2064dbbcad9475471b77777589ea7d45f06a54670c96faa0
+    workspace: /srv/agent-workspaces/rust
+    memory: 8g
+    cpus: 8
+    pids_limit: 256
+    timeout: 300
+    network: none
+    max_output_bytes: 65536
+  rust_testing:
+    workspace: /srv/agent-workspaces/testing

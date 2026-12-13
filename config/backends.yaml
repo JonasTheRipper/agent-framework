@@ -1,0 +1,13 @@
+
+backends:
+
+  qwen:
+    type: qwen
+    base_url: http://127.0.0.1:8080/v1
+    model: qwen
+    temperature: 0.2
+    max_tokens: 4096
+    timeout: 600
+
+    stream: true
+    show_reasoning: true
