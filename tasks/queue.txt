@@ -1,0 +1,17 @@
+Extend the generic_stack Rust library with a generic Queue<T> implemented using two internal stacks.
+
+Requirements:
+- Implement new(), enqueue(), dequeue(), peek(), len() and is_empty().
+- Preserve FIFO ordering.
+- Achieve amortized O(1) enqueue and dequeue operations.
+- Support non-Clone and non-Copy types.
+- Handle empty queues safely.
+- Preserve all existing public APIs and tests.
+- Use only the Rust standard library.
+- Document all public methods.
+
+Add focused tests for FIFO behavior, empty queues, interleaved operations and ownership.
+
+Verify the implementation through independent testing.
+
+Avoid unrelated changes.

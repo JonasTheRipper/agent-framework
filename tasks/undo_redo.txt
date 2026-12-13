@@ -1,0 +1,17 @@
+Extend the existing generic_stack Rust library with a generic UndoRedo<T> using two internal stacks.
+
+Public API:
+- new() -> Self: initially no current state.
+- push(&mut self, value: T): make value current, preserving the previous current state in undo history, and clear redo history.
+- undo(&mut self) -> Option<&T>: move to the previous state and return it, or return None without changing state if no previous state exists.
+- redo(&mut self) -> Option<&T>: move to the next state and return it, or return None without changing state if no redo state exists.
+- current(&self) -> Option<&T>: borrow the current state if present.
+
+Requirements:
+- Support non-Copy and non-Clone values, without imposing either bound on T.
+- Undo must not discard the only current state. Repeated undo/redo must be safe.
+- After undo, pushing a new value must discard redo history.
+- Preserve the existing Stack<T> API, behavior and all existing tests.
+- Use only the Rust standard library, avoid unnecessary allocations, and document public methods.
+- Add meaningful developer and independent tests covering empty history, one state, multiple transitions, redo invalidation, and non-Clone ownership.
+- Do not change unrelated functionality or weaken tests.

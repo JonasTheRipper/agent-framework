@@ -1,5 +1,6 @@
 import argparse
 import json
+from pathlib import Path
 
 import yaml
 
@@ -8,8 +9,12 @@ from agents.testing_agent import TestingAgent
 from agents.tool_agent import ToolAgent
 from backends.qwen_backend import QwenBackend
 from orchestration.supervisor import Supervisor
-from orchestration.checkpoint_manager import CheckpointManager
+from observability.checkpoints import ObservedCheckpointManager
+from observability.instrumentation import ObservedBackend, ObservedToolRegistry
+from orchestration.git_manager import GitManager
 from orchestration.test_repair import register_repair_tools
+from orchestration.test_generation import register_generation_tools
+from orchestration.review_seed import latest_review_seed
 from orchestration.workspace_manager import WorkspaceManager
 from sandboxes.python_sandbox import PythonSandbox
 from sandboxes.rust_sandbox import RustSandbox
@@ -39,29 +44,51 @@ def make_registry(sandboxes, workspace, review=False):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--project")
+    parser.add_argument("--mode", choices=("maintenance", "development"))
+    parser.add_argument("--task-file", type=Path, help="Read a multiline task from a UTF-8 file")
     parser.add_argument("--previous-review")
     parser.add_argument("--max-repairs", type=int)
     parser.add_argument("--min-tests", type=int)
     parser.add_argument("--resume", metavar="RUN_ID")
     parser.add_argument("--runs-dir", default="runs")
+    parser.add_argument("--versions-dir", help="Local Git history directory (default: versions)")
+    parser.add_argument("--auto-rollback", action="store_true", default=None,
+                        help="Restore previous version when comparable test counts worsen")
     args = parser.parse_args()
-    checkpoints = CheckpointManager(args.runs_dir)
+    checkpoints = ObservedCheckpointManager(args.runs_dir)
     with checkpoints.exclusive():
         if args.resume:
             if any(value is not None for value in (
-                args.project, args.previous_review, args.max_repairs, args.min_tests
+                args.project, args.previous_review, args.max_repairs, args.min_tests,
+                args.versions_dir, args.auto_rollback, args.mode, args.task_file
             )):
                 parser.error("--resume uses the original project and limits; do not override them.")
             state = checkpoints.load(args.resume)
+            checkpoints.observe_resume(state)
             for key in ("project", "previous_review", "max_repairs", "min_tests"):
                 setattr(args, key, state["settings"][key])
             task = state["task"]
+            args.mode = state["settings"].get("mode", "maintenance")
+            # Older checkpoints predate Git integration and resume unchanged.
+            args.versions_dir = state["settings"].get("versions_root")
+            args.auto_rollback = state["settings"].get("auto_rollback", False)
         else:
-            if args.project is None or args.previous_review is None:
-                parser.error("--project and --previous-review are required for new runs.")
+            if args.project is None:
+                parser.error("--project is required for new runs.")
+            args.mode = args.mode or "maintenance"
             args.max_repairs = 2 if args.max_repairs is None else args.max_repairs
             args.min_tests = 1 if args.min_tests is None else args.min_tests
-            task = input("Maintenance goal: ")
+            args.versions_dir = args.versions_dir or "versions"
+            args.auto_rollback = bool(args.auto_rollback)
+            if args.task_file is not None:
+                try:
+                    task = args.task_file.read_text(encoding="utf-8").strip()
+                except (OSError, UnicodeError) as error:
+                    parser.error(f"Cannot read task file: {error}")
+            else:
+                task = input(f"{args.mode.capitalize()} goal: ").strip()
+            if not task:
+                parser.error("Task must not be empty.")
         try:
             return run(args, checkpoints, task)
         except KeyboardInterrupt:
@@ -73,7 +100,7 @@ def run(args, checkpoints, task):
 
     sandboxes = load_config("sandboxes")["sandboxes"]
     agents = load_config("agents")["agents"]
-    backend = QwenBackend(load_config("backends")["backends"]["qwen"])
+    backend = ObservedBackend(QwenBackend(load_config("backends")["backends"]["qwen"]), checkpoints.logger)
     dev_workspace = sandboxes["rust"]["workspace"]
     test_workspace = sandboxes["rust_testing"]["workspace"]
     manager = WorkspaceManager(dev_workspace, test_workspace)
@@ -81,9 +108,21 @@ def run(args, checkpoints, task):
         if checkpoints.root.is_relative_to(workspace) or workspace.is_relative_to(checkpoints.root):
             raise ValueError("Run storage must be separate from agent workspaces.")
 
+    git = None
+    if args.versions_dir is not None:
+        git = GitManager(dev_workspace, args.versions_dir, testing_workspace=test_workspace)
+        if git.root.is_relative_to(checkpoints.root) or checkpoints.root.is_relative_to(git.root):
+            raise ValueError("Git and run storage must be separate.")
+
+    if not args.resume and args.previous_review is None:
+        args.previous_review = latest_review_seed(checkpoints, manager, args.project)
+        if args.previous_review is None and args.mode == "maintenance":
+            raise ValueError("No successful review seed found. Specify --previous-review explicitly.")
+        print(f"Review seed: {args.previous_review or 'none (new independent tests)'}", flush=True)
+
     developer = DeveloperAgent(
         backend=backend,
-        tool_registry=make_registry(sandboxes, dev_workspace),
+        tool_registry=ObservedToolRegistry(make_registry(sandboxes, dev_workspace), checkpoints.logger),
         config=agents["rust_developer"],
     )
     review_config = dict(agents["rust_testing"])
@@ -95,7 +134,7 @@ def run(args, checkpoints, task):
     )
     tester = TestingAgent(
         backend=backend,
-        tool_registry=make_registry(sandboxes, test_workspace, review=True),
+        tool_registry=ObservedToolRegistry(make_registry(sandboxes, test_workspace, review=True), checkpoints.logger),
         config=review_config,
     )
     def repair_tests(snapshot, task):
@@ -118,11 +157,45 @@ def run(args, checkpoints, task):
                 "If uncertain, leave the test unchanged and explain the limitation."
             ),
         }
-        agent = ToolAgent(backend=backend, tool_registry=registry, config=config)
+        agent = ToolAgent(backend=backend, tool_registry=ObservedToolRegistry(registry, checkpoints.logger), config=config)
         return agent.run(task)
 
+    def generate_tests(snapshot, task):
+        filesystem = PythonSandbox({**sandboxes["python"], "workspace": test_workspace})
+        registry = ToolRegistry()
+        register_generation_tools(registry, create_filesystem_tools(filesystem),
+                                  filesystem, snapshot.project)
+        config = {
+            **agents["rust_testing"],
+            "system_prompt": (
+                "You are an independent Rust test author. "
+                "Inspect the requested task, implementation "
+                "and existing tests. "
+                "Create a small set of focused integration tests. "
+                "Prefer simple deterministic tests over complex tests. "
+                "Cover the required behavior with at most six new tests. "
+                "Use a uniquely named module with its own imports. "
+                "Preserve all existing tests. "
+                "Do not duplicate existing test cases. "
+                "Do not introduce Clone or Copy requirements "
+                "unless explicitly required by the task. "
+                "Use append_independent_tests once to append the module. "
+                "After a successful append, finish immediately "
+                "with a short summary. "
+                "Do not append corrected copies of existing tests. "
+                "The next agent will compile, execute and review the tests. "
+                "Do not speculate about test results."
+            ),
+        }
+        return ToolAgent(backend=backend, tool_registry=ObservedToolRegistry(registry, checkpoints.logger), config=config).run(
+            f"Create independent tests for the crate in directory {snapshot.project}.\n"
+            f"Read its Cargo.toml, source and existing tests first.\nOriginal task:\n{task}"
+        )
+
     supervisor = Supervisor(developer, tester, manager, args.max_repairs, args.min_tests,
-                            test_repairer=repair_tests, checkpoint_manager=checkpoints)
+                            test_repairer=repair_tests, checkpoint_manager=checkpoints,
+                            git_manager=git, auto_rollback=args.auto_rollback,
+                            mode=args.mode, test_generator=generate_tests)
     result = supervisor.run(args.project, args.previous_review, task, resume_id=args.resume)
     print("\n=== Supervisor Result ===")
     print(json.dumps({
@@ -132,6 +205,7 @@ def run(args, checkpoints, task):
         "repairs": result.repairs,
         "test_repairs": result.test_repairs,
         "test_candidate": result.test_candidate,
+        "git_events": result.git_events,
         "rounds": [
             {"number": r.number, "snapshot": r.snapshot.project,
              "report": r.report.to_dict()} for r in result.rounds

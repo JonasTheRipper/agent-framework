@@ -82,7 +82,8 @@ class CheckpointManager:
             raise ValueError("Incompatible checkpoint version or run ID.")
         if state.get("phase") not in {
             "review_pending", "review_running", "review_complete",
-            "implementation_repair_running", "test_repair_running", "paused", "finished"
+            "implementation_repair_running", "test_repair_running", "paused", "finished",
+            "development_running", "test_generation_pending", "test_generation_running"
         }:
             raise ValueError("Invalid checkpoint phase.")
         return state

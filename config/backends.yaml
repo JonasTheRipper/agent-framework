@@ -5,9 +5,17 @@ backends:
     type: qwen
     base_url: http://127.0.0.1:8080/v1
     model: qwen
-    temperature: 0.2
-    max_tokens: 4096
+    max_tokens: 8192
     timeout: 600
+    max_generation_retries: 1
 
     stream: true
     show_reasoning: true
+
+    temperature: 0.6
+    repeat_penalty: 1.05
+    repeat_last_n: 1024
+    dry_multiplier: 0.8
+    dry_base: 1.75
+    dry_allowed_length: 4
+    dry_penalty_last_n: 2048

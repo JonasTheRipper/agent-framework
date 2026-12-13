@@ -2,7 +2,7 @@
 import json
 import urllib.request
 import urllib.error
-
+from .loop_detector import LoopDetector, GenerationRecovery
 from .abstract_backend import (
     AbstractBackend,
     ModelResponse,
@@ -23,6 +23,17 @@ class QwenBackend(AbstractBackend):
         self.show_reasoning = config.get(
             "show_reasoning", True
         )
+        self.generation_recovery = GenerationRecovery(
+            max_retries=config.get("max_generation_retries", 1)
+        )
+        self.sampling_parameters = {
+            "repeat_penalty": config.get("repeat_penalty", 1.05),
+            "repeat_last_n": config.get("repeat_last_n", 1024),
+            "dry_multiplier": config.get("dry_multiplier", 0.8),
+            "dry_base": config.get("dry_base", 1.75),
+            "dry_allowed_length": config.get("dry_allowed_length", 4),
+            "dry_penalty_last_n": config.get("dry_penalty_last_n", 2048),
+        }
 
 
     def generate(
@@ -39,6 +50,8 @@ class QwenBackend(AbstractBackend):
             "stream": self.stream,
         }
 
+        payload.update(self.sampling_parameters)
+
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
@@ -49,7 +62,10 @@ class QwenBackend(AbstractBackend):
                 "include_usage": True
             }
 
-            return self._send_stream_request(payload)
+            return self.generation_recovery.generate(
+                self._send_stream_request,
+                payload
+            )
 
         response = self._send_request(payload)
 
@@ -107,7 +123,7 @@ class QwenBackend(AbstractBackend):
         self,
         payload: dict
     ) -> ModelResponse:
-
+        detector = LoopDetector()
         request = urllib.request.Request(
             url=f"{self.base_url}/chat/completions",
             data=json.dumps(payload).encode("utf-8"),
@@ -169,6 +185,7 @@ class QwenBackend(AbstractBackend):
                     if not choices:
                         continue
 
+
                     choice = choices[0]
                     delta = choice.get("delta") or {}
 
@@ -185,6 +202,8 @@ class QwenBackend(AbstractBackend):
 
                     if reasoning_delta:
 
+                        detector.feed(reasoning_delta)
+
                         reasoning += reasoning_delta
 
                         if self.show_reasoning:
@@ -194,6 +213,7 @@ class QwenBackend(AbstractBackend):
                                 current_section = "reasoning"
 
                             self._print_delta(reasoning_delta)
+
 
                     if content_delta:
 
@@ -294,7 +314,7 @@ class QwenBackend(AbstractBackend):
                     raise RuntimeError("Incomplete tool call.")
 
                 json.loads(call["function"]["arguments"])
-
+        detector.check()
         return ModelResponse(
             message=message,
             finish_reason=finish_reason,

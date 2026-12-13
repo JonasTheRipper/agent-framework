@@ -180,6 +180,19 @@ class GitManager:
                          before, after, "--").stdout.decode(errors="replace")
 
 
+    def test_inputs_unchanged(self, project: str, before: str, after: str) -> bool:
+        """Compare external tests and build inputs (not inline unit tests)."""
+        for revision in (before, after):
+            if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
+                raise ValueError("Use full Git commit IDs.")
+        repo = self._repo(project)
+        for revision in (before, after):
+            self._git(repo, "cat-file", "-e", revision + "^{commit}")
+        result = self._git(repo, "diff", "--quiet", "--no-ext-diff", "--no-textconv",
+                           before, after, "--", "tests", "Cargo.toml", "Cargo.lock",
+                           "build.rs", "examples", "benches", allowed=(0, 1))
+        return result.returncode == 0
+
     @staticmethod
     def _exchange_directories(first: Path, second: Path) -> None:
         """Linux atomic directory swap. Fail closed if unavailable."""
