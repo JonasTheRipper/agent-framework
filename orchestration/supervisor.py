@@ -52,7 +52,7 @@ def independent_test_digest(snapshot: WorkspaceSnapshot) -> str:
 class Supervisor:
     def __init__(self, developer: DeveloperAgent, tester: TestingAgent,
                  workspace_manager: WorkspaceManager, max_repairs: int = 2,
-                 min_tests: int = 1, test_repairer=None):
+                 min_tests: int = 1, test_repairer=None, checkpoint_manager=None):
         if max_repairs < 0 or min_tests < 1:
             raise ValueError("Invalid repair limit or minimum test count.")
         self.developer = developer
@@ -61,24 +61,84 @@ class Supervisor:
         self.max_repairs = max_repairs
         self.min_tests = min_tests
         self.test_repairer = test_repairer
+        self.checkpoint_manager = checkpoint_manager
 
-    def run(self, project: str, previous_review: str, task: str) -> SupervisorResult:
+    def _settings(self, project, previous_review):
+        return {
+            "project": project, "previous_review": previous_review,
+            "max_repairs": self.max_repairs, "min_tests": self.min_tests,
+            "developer_workspace": str(self.workspace_manager.developer_workspace),
+            "testing_workspace": str(self.workspace_manager.testing_workspace),
+        }
+
+    def run(self, project: str, previous_review: str, task: str,
+            *, resume_id: str | None = None) -> SupervisorResult:
+        manager = self.checkpoint_manager
+        state = None
         rounds = []
         repairs = 0
         test_repairs = 0
         test_candidate = None
         review_seed = previous_review
+        if resume_id is not None and manager is None:
+            raise ValueError("Resume requires a CheckpointManager.")
+        if manager is not None:
+            settings = self._settings(project, previous_review)
+            state = manager.load(resume_id) if resume_id else manager.create(settings, task)
+            if state["settings"] != settings or state["task"] != task:
+                raise ValueError("Checkpoint settings or task do not match.")
+            repairs = state["repairs"]
+            test_repairs = state["test_repairs"]
+            test_candidate = state["test_candidate"]
+            review_seed = state["review_seed"]
+            if state["rounds"]:
+                from reports.test_report import CargoTestRun, Finding, TestReport
+                from .workspace_manager import WorkspaceSnapshot
+                for item in state["rounds"]:
+                    name = item["snapshot"]
+                    path = self.workspace_manager._project_directory(
+                        self.workspace_manager.testing_workspace, name)
+                    report_data = item["report"]
+                    report = TestReport(
+                        project=report_data["project"], summary=report_data["summary"],
+                        test_runs=tuple(CargoTestRun(**r) for r in report_data["test_runs"]),
+                        findings=tuple(Finding(**f) for f in report_data["findings"]),
+                    )
+                    rounds.append(ReviewRound(item["number"], WorkspaceSnapshot(project, name, path), report))
+            print(f"Run ID: {state['run_id']}", flush=True)
+            if state["phase"] == "finished":
+                return SupervisorResult(project, state["status"], state["reason"],
+                                        tuple(rounds), repairs, test_repairs, test_candidate)
+            if resume_id:
+                print(f"Resuming from {state['phase']}: starting a fresh review; "
+                      "previous repair attempts remain counted.", flush=True)
 
-        def finish(status, reason):
+        def checkpoint(phase, *, active_snapshot=None, status=None, reason=None):
+            if manager is None:
+                return
+            state.update(phase=phase, repairs=repairs, test_repairs=test_repairs,
+                         test_candidate=test_candidate, review_seed=review_seed,
+                         active_snapshot=active_snapshot, status=status, reason=reason,
+                         rounds=[{"number": r.number, "snapshot": r.snapshot.project,
+                                  "report": r.report.to_dict()} for r in rounds])
+            manager.save(state)
+
+        def finish(status, reason, *, resumable=False):
+            checkpoint("paused" if resumable else "finished", status=status, reason=reason)
             return SupervisorResult(project, status, reason, tuple(rounds), repairs,
                                     test_repairs, test_candidate)
 
-        for number in range(1, self.max_repairs + 2):
-            print(f"\n=== Review {number}/{self.max_repairs + 1} ===", flush=True)
-            # Start with original tests, then inherit only an explicit repair candidate.
+        # A resumed run always rechecks actual workspace state. Incomplete test
+        # repair candidates are never promoted; partial developer changes remain.
+        # Review numbers are independent of repair counts (resume can add reviews).
+        while True:
+            number = len(rounds) + 1
+            checkpoint("review_pending")
+            print(f"\n=== Review {number} (repairs {repairs}/{self.max_repairs}) ===", flush=True)
             snapshot = self.workspace_manager.create_snapshot(
                 project=project, previous_review=review_seed
             )
+            checkpoint("review_running", active_snapshot=snapshot.project)
             review_task = (
                 f"Review the existing crate in directory {snapshot.project}. "
                 f"Use exactly {snapshot.project} as the project argument for "
@@ -94,10 +154,11 @@ class Supervisor:
             try:
                 report = self.tester.run_report(review_task)
             except RuntimeError as error:
-                return finish("inconclusive", f"Review aborted: {error}")
+                return finish("inconclusive", f"Review aborted: {error}", resumable=True)
             if report.project != snapshot.project:
                 return finish("inconclusive", "Report belongs to a different project.")
             rounds.append(ReviewRound(number, snapshot, report))
+            checkpoint("review_complete", active_snapshot=snapshot.project)
             run = report.latest_run
             if run is None or report.status == "inconclusive":
                 return finish("inconclusive", "No conclusive Cargo test run.")
@@ -128,6 +189,7 @@ class Supervisor:
                 test_candidate = candidate.project
                 repairs += 1
                 test_repairs += 1
+                checkpoint("test_repair_running", active_snapshot=candidate.project)
                 print(f"\n=== Test repair {test_repairs} ===", flush=True)
                 repair_task = (
                     f"Correct the verified test defect in {candidate.project}/tests/independent_tests.rs.\n"
@@ -146,12 +208,13 @@ class Supervisor:
                     self.test_repairer(candidate, repair_task)
                     after = independent_test_digest(candidate)
                 except (RuntimeError, ValueError, OSError) as error:
-                    return finish("needs_review", f"Test repair aborted: {error}")
+                    return finish("needs_review", f"Test repair aborted: {error}", resumable=True)
                 if before == after:
                     return finish("needs_review", "Test repair made no change; stopping to avoid a loop.")
                 # Import only the repaired independent file into a fresh copy of the
                 # developer crate. Other modifications in the candidate are discarded.
                 review_seed = candidate.project
+                checkpoint("review_pending")
                 continue
             if categories != {"implementation_defect"}:
                 return finish("needs_review", "Failure has no unambiguous verified implementation or test defect.")
@@ -170,9 +233,10 @@ class Supervisor:
                 + json.dumps(report.to_dict(), ensure_ascii=False, indent=2)
             )
             repairs += 1
+            checkpoint("implementation_repair_running")
             try:
                 self.developer.run(repair_task)
             except RuntimeError as error:
-                return finish("needs_review", f"Implementation repair aborted: {error}")
+                return finish("needs_review", f"Implementation repair aborted: {error}", resumable=True)
+            checkpoint("review_pending")
 
-        raise AssertionError("Unreachable review loop termination.")

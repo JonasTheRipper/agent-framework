@@ -8,6 +8,7 @@ from agents.testing_agent import TestingAgent
 from agents.tool_agent import ToolAgent
 from backends.qwen_backend import QwenBackend
 from orchestration.supervisor import Supervisor
+from orchestration.checkpoint_manager import CheckpointManager
 from orchestration.test_repair import register_repair_tools
 from orchestration.workspace_manager import WorkspaceManager
 from sandboxes.python_sandbox import PythonSandbox
@@ -37,11 +38,38 @@ def make_registry(sandboxes, workspace, review=False):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--project", required=True)
-    parser.add_argument("--previous-review", required=True)
-    parser.add_argument("--max-repairs", type=int, default=2)
-    parser.add_argument("--min-tests", type=int, default=1)
+    parser.add_argument("--project")
+    parser.add_argument("--previous-review")
+    parser.add_argument("--max-repairs", type=int)
+    parser.add_argument("--min-tests", type=int)
+    parser.add_argument("--resume", metavar="RUN_ID")
+    parser.add_argument("--runs-dir", default="runs")
     args = parser.parse_args()
+    checkpoints = CheckpointManager(args.runs_dir)
+    with checkpoints.exclusive():
+        if args.resume:
+            if any(value is not None for value in (
+                args.project, args.previous_review, args.max_repairs, args.min_tests
+            )):
+                parser.error("--resume uses the original project and limits; do not override them.")
+            state = checkpoints.load(args.resume)
+            for key in ("project", "previous_review", "max_repairs", "min_tests"):
+                setattr(args, key, state["settings"][key])
+            task = state["task"]
+        else:
+            if args.project is None or args.previous_review is None:
+                parser.error("--project and --previous-review are required for new runs.")
+            args.max_repairs = 2 if args.max_repairs is None else args.max_repairs
+            args.min_tests = 1 if args.min_tests is None else args.min_tests
+            task = input("Maintenance goal: ")
+        try:
+            return run(args, checkpoints, task)
+        except KeyboardInterrupt:
+            print("\nInterrupted. Resume using the printed Run ID.")
+            return 130
+
+
+def run(args, checkpoints, task):
 
     sandboxes = load_config("sandboxes")["sandboxes"]
     agents = load_config("agents")["agents"]
@@ -49,6 +77,9 @@ def main():
     dev_workspace = sandboxes["rust"]["workspace"]
     test_workspace = sandboxes["rust_testing"]["workspace"]
     manager = WorkspaceManager(dev_workspace, test_workspace)
+    for workspace in (manager.developer_workspace, manager.testing_workspace):
+        if checkpoints.root.is_relative_to(workspace) or workspace.is_relative_to(checkpoints.root):
+            raise ValueError("Run storage must be separate from agent workspaces.")
 
     developer = DeveloperAgent(
         backend=backend,
@@ -91,9 +122,8 @@ def main():
         return agent.run(task)
 
     supervisor = Supervisor(developer, tester, manager, args.max_repairs, args.min_tests,
-                            test_repairer=repair_tests)
-    task = input("Maintenance goal: ")
-    result = supervisor.run(args.project, args.previous_review, task)
+                            test_repairer=repair_tests, checkpoint_manager=checkpoints)
+    result = supervisor.run(args.project, args.previous_review, task, resume_id=args.resume)
     print("\n=== Supervisor Result ===")
     print(json.dumps({
         "project": result.project,
