@@ -131,4 +131,4 @@ All detailed guides live in [`docs/`](docs/):
 
 ## License
 
-Refer to the `LICENSE` file in this repository, if present.
+Licensed under the [MIT License](LICENSE).
