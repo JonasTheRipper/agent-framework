@@ -176,6 +176,7 @@ python enable_observability.py --check
 python enable_loop_metrics.py --check
 python enable_research_integration.py --check
 python enable_line_editing.py --check
+python enable_supervisor_budgets.py --check
 ```
 
-Do not re-run `enable_observability.py` over a `run_supervisor.py` that already has research integration applied; observability is already present.
+Do not re-run older installers (`enable_observability.py`, etc.) over already-patched files (`run_supervisor.py` / `orchestration/supervisor.py`).

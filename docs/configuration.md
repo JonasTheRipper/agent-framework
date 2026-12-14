@@ -67,6 +67,22 @@ Defines rootless Podman containers and mounted workspaces for `python`, `rust`, 
 
 `sandboxes.rust_testing.workspace` must be a **separate mountpoint** from `sandboxes.rust.workspace`. Never mount sensitive host directories into any sandbox.
 
+## `config/supervisor.yaml`
+
+Sets default split repair and review budgets for **new** `Supervisor` runs:
+
+```yaml
+supervisor:
+  max_implementation_repairs: 3
+  max_test_repairs: 2
+  max_review_rounds: 6
+```
+
+- Repair limits allow `0`; `max_review_rounds` must be at least `1`.
+- Can be overridden per new run via `--max-implementation-repairs`, `--max-test-repairs`, and `--max-review-rounds`.
+- Passing the legacy `--max-repairs N` flag switches to a single shared repair budget with no separate review-round limit and ignores `config/supervisor.yaml` (cannot be combined with the three split flags).
+- Resumed runs (`--resume RUN_ID`) always use the limits saved in `checkpoint.json`, never the current `config/supervisor.yaml`.
+
 ## `config/research.yaml`
 
 Configures SearXNG, HTML/PDF fetching, the SQLite FTS5 knowledge store, and the `ResearchAgent`:

@@ -1,12 +1,15 @@
+# Agent runtime data
+/runs/
+/research_runs/
+/research_results/
+/research_knowledge/
+/versions/
+
+# Python
 .venv/
 __pycache__/
-*.pyc
 .pytest_cache/
+
+# Local secrets
 .env
 .env.*
-*.log
-versions/
-research_results/
-research_knowledge/
-research_runs/
-runs/

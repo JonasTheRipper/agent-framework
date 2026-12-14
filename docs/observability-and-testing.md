@@ -25,6 +25,7 @@ research_runs/<RUN_ID>/
 # Inspect a Supervisor run
 python -m json.tool runs/<RUN_ID>/metrics.json
 tail -f runs/<RUN_ID>/events.jsonl
+grep 'agent_budget_status' runs/<RUN_ID>/events.jsonl | tail -n 5
 grep 'research_request_' runs/<RUN_ID>/events.jsonl
 
 # Inspect the latest ResearchAgent run
@@ -53,11 +54,12 @@ python -m pytest -v tests/
 # Targeted suites
 python -m pytest -v tests/test_loop_detector.py
 python -m pytest -v tests/test_line_editing.py
+python -m pytest -v tests/test_supervisor_budgets.py
 python -m pytest -v tests/test_research.py tests/test_document_research.py tests/test_pdf_research.py tests/test_research_persistence.py tests/test_research_efficiency.py
 python -m pytest -v tests/test_research_integration.py
 
 # Syntax / bytecode check
-python -m py_compile run_supervisor.py run_research.py backends/qwen_backend.py tools/filesystem_tools.py tools/line_editing.py
+python -m py_compile run_supervisor.py orchestration/supervisor.py orchestration/supervisor_budget.py run_research.py backends/qwen_backend.py tools/filesystem_tools.py tools/line_editing.py
 ```
 
 Unit tests use real SQLite/FTS5, real temporary filesystems, and mocked network/Podman/LLM responses. Passing unit tests do not replace live smoke tests against `llama-server`, rootless Podman, and SearXNG.

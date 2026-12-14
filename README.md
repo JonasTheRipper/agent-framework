@@ -43,7 +43,7 @@ flowchart TD
 | `TestGenerator` | Appends independent Rust integration tests while preserving existing tests |
 | `TestingAgent` | Runs tests in an isolated snapshot, classifies findings by root cause, and submits `TestReport` |
 | `TestRepairAgent` | Fixes verified defects in independent tests without touching implementation code |
-| `Supervisor` | Deterministic orchestration: initial development, test generation, review, repair, checkpoints, and rollback |
+| `Supervisor` | Deterministic orchestration: initial development, test generation, review, split repair/review budgets, budget awareness, checkpoints, and rollback |
 | `ResearchCoordinator` | Opt-in synchronous bridge allowing `DeveloperAgent` to call `request_research(question)` within strict limits |
 | `ResearchAgent` | Standalone web & PDF research with SQLite FTS5 persistence, budget awareness, ranked search, and source-ID citations |
 | `WorkspaceManager` | Atomic isolated snapshots between mounted developer and testing workspaces |
@@ -56,7 +56,7 @@ flowchart TD
 agent-framework/
 ├── agents/                 # Agent roles (ToolAgent, Developer, Testing, Research)
 ├── backends/               # QwenBackend, LoopDetector, GenerationRecovery
-├── config/                 # backends.yaml, agents.yaml, sandboxes.yaml, research.yaml
+├── config/                 # backends.yaml, agents.yaml, sandboxes.yaml, supervisor.yaml, research.yaml
 ├── docs/                   # Detailed documentation
 ├── observability/          # RunLogger, metrics aggregation, instrumentation wrappers
 ├── orchestration/          # Supervisor, WorkspaceManager, CheckpointManager, GitManager, ResearchCoordinator

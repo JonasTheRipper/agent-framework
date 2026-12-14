@@ -38,7 +38,10 @@ python -u run_supervisor.py \
 | `--mode {development,maintenance}` | Workflow mode (default: `maintenance`) |
 | `--task-file PATH` | Read a multiline UTF-8 task prompt from file (without it, reads a single line from stdin) |
 | `--previous-review NAME` | Explicit independent review snapshot from the testing workspace |
-| `--max-repairs N` | Maximum repair attempts (default: `2`) |
+| `--max-repairs N` | Legacy shared repair limit (ignores `config/supervisor.yaml`; cannot be combined with split budget flags) |
+| `--max-implementation-repairs N` | Override `supervisor.yaml` implementation repair budget for a new run (allows `0`) |
+| `--max-test-repairs N` | Override `supervisor.yaml` test repair budget for a new run (allows `0`) |
+| `--max-review-rounds N` | Override `supervisor.yaml` review round limit for a new run (minimum `1`) |
 | `--min-tests N` | Minimum passing test count required (default: `1`) |
 | `--runs-dir PATH` | Checkpoint & observability directory (default: `runs`) |
 | `--versions-dir PATH` | Local bare Git history directory (default: `versions`) |
@@ -48,6 +51,44 @@ python -u run_supervisor.py \
 | `--research-max-requests {1..5}` | Maximum distinct research requests per supervisor run (default: `2`) |
 
 Exit codes: `0` on `passed`, `1` otherwise (`130` on `KeyboardInterrupt`). Even a `needs_review` run may contain useful partial changes; inspect snapshots and Git diffs.
+
+## Split Budgets & Budget Awareness
+
+New runs load separate per-run limits from `config/supervisor.yaml` (`max_implementation_repairs: 3`, `max_test_repairs: 2`, `max_review_rounds: 6`) unless overridden on the CLI or replaced by the legacy `--max-repairs` flag:
+
+- **Non-transferable budgets**: Implementation repair slots and test repair slots are tracked independently and never transferred between categories.
+- **Counting rules**: Initial development and initial test generation do not consume repair or review budgets. A review attempt is counted **before** invoking `TestingAgent` (so an interrupted review still consumes a slot). A repair starts only if at least one subsequent review round remains.
+- **Terminal statuses**: Exhausting the relevant repair budget ends the run with `repair_limit`; exhausting the review budget ends with `review_limit`.
+- **Checkpoint compatibility**: Split runs store the three limits in `checkpoint.json` under `settings` (keeping `max_repairs` as their sum for compatibility) plus `review_attempts` and `budget_status`. Older checkpoints resume with their original shared limits. Finished runs (including `repair_limit` / `review_limit`) cannot be reopened with `--resume`; start a new maintenance run with `--previous-review` instead.
+
+### Host-Injected `BudgetContext`
+
+During a run, `Supervisor` maintains a sequential `BudgetContext` and appends a compact host-generated budget status JSON to the last user/tool message before every LLM call for `DeveloperAgent`, `TestingAgent`, `TestRepairAgent`, and `TestGenerator` (without mutating persisted conversation history, adding extra requests, or granting new tools):
+
+```json
+{
+  "phase": "implementation_repair",
+  "urgency": "high",
+  "pressure": 0.8,
+  "repair_budget_mode": "split",
+  "implementation_repairs_used": 2,
+  "test_repairs_used": 0,
+  "implementation_repairs_remaining": 1,
+  "test_repairs_remaining": 2,
+  "shared_repairs_remaining": null,
+  "review_attempts_used": 3,
+  "completed_reviews": 3,
+  "review_rounds_remaining": 3,
+  "remaining": {"iterations": 9, "tool_calls": 18, "total_tokens": 120000, "completion_tokens": 5000}
+}
+```
+
+- Urgency levels reflect the highest local utilization ratio: `low` (< 50%), `normal` (>= 50%), `high` (>= 75%), `critical` (>= 90%).
+- Currently running repair/review attempts are already deducted. Local agent budgets reset on each new agent invocation or resume; hard budget enforcement remains unchanged in the host loop.
+- `ResearchAgent` retains its own separate `FRAMEWORK_BUDGET` mechanism and limits.
+
+> [!NOTE]
+> If you ever restore `run_supervisor.py.pre_supervisor_budgets` and `orchestration/supervisor.py.pre_supervisor_budgets` (only while all agents are stopped), note that split-budget checkpoints cannot be meaningfully resumed by the older supervisor.
 
 ## Checkpoints & Resume
 
