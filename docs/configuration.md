@@ -1,0 +1,139 @@
+# Configuration Reference
+
+All runtime configuration lives in YAML files under `config/`. Always preserve existing custom prompts, allowlists, and pinned image digests when editing.
+
+## `config/backends.yaml`
+
+Configures the local OpenAI-compatible `QwenBackend`:
+
+```yaml
+backends:
+  qwen:
+    type: qwen
+    base_url: http://127.0.0.1:8080/v1
+    model: qwen
+    max_tokens: 8192
+    timeout: 600
+    max_generation_retries: 1
+    stream: true
+    show_reasoning: true
+    temperature: 0.6
+    repeat_penalty: 1.05
+    repeat_last_n: 1024
+    dry_multiplier: 0.8
+    dry_base: 1.75
+    dry_allowed_length: 4
+    dry_penalty_last_n: 2048
+```
+
+- `max_tokens` caps a single model response; agent budgets cap cumulative session usage.
+- `show_reasoning` controls terminal display only (it does not disable model thinking).
+- `max_generation_retries` (0–2) bounds automatic retries by `GenerationRecovery` when `LoopDetector` detects an exact repetition in streamed reasoning.
+
+## `config/agents.yaml`
+
+Defines role prompts and budgets for `developer`, `rust_developer`, and `rust_testing`:
+
+| Key | Purpose |
+|---|---|
+| `max_iterations` | Maximum LLM request/tool rounds per agent invocation |
+| `max_tool_calls` | Maximum total tool calls per invocation |
+| `max_total_tokens` | Cumulative prompt + completion token ceiling |
+| `max_completion_tokens` | Cumulative generated token ceiling |
+| `require_approval` | Require interactive confirmation before executing tools |
+| `system_prompt` | Role instructions (extended at runtime by `Supervisor` for review, test generation, and test repair) |
+
+Optional prompt hint for line-based editing (tool schemas already guide the model, so YAML edits are optional):
+
+```text
+For existing code, prefer read_lines and replace_lines using compiler line
+numbers. Use insert_lines for additions. Do not copy entire files just to fix
+one line. After editing, run the relevant compiler or test. If a revision is
+stale or an edit fails, read the specific range again before retrying.
+```
+
+## `config/sandboxes.yaml`
+
+Defines rootless Podman containers and mounted workspaces for `python`, `rust`, and `rust_testing`:
+
+| Key | Purpose |
+|---|---|
+| `image` | Digest-pinned container image (`registry/image@sha256:...`), used with `--pull=never` |
+| `workspace` | Mounted directory path (`/srv/agent-workspaces/...`) |
+| `memory`, `cpus`, `pids_limit` | Container resource limits |
+| `timeout` | Per-command execution timeout in seconds |
+| `network` | Must be `none` (enforced by `PodmanSandbox`) |
+| `max_output_bytes` | Stdout/stderr capture cap per execution (default `65536`) |
+
+`sandboxes.rust_testing.workspace` must be a **separate mountpoint** from `sandboxes.rust.workspace`. Never mount sensitive host directories into any sandbox.
+
+## `config/research.yaml`
+
+Configures SearXNG, HTML/PDF fetching, the SQLite FTS5 knowledge store, and the `ResearchAgent`:
+
+```yaml
+research:
+  search_port: 8888
+  search_timeout: 20
+  max_results: 6
+  max_searches: 8
+  max_fetches: 8
+  page_timeout: 15
+  max_page_chars: 12000
+  max_document_reads: 40
+  pdf_image: "sha256:..."
+  max_pdf_fetches: 4
+  knowledge_max_mib: 128
+  knowledge_ttl_days: 30
+  knowledge_max_entries: 256
+  allowed_hosts:
+    - doc.rust-lang.org
+    - docs.python.org
+    - docs.ros.org
+    - docs.pytorch.org
+    - pytorch.org
+    - huggingface.co
+    - arxiv.org
+    - export.arxiv.org
+    - openaccess.thecvf.com
+    - proceedings.mlr.press
+    - openreview.net
+    - docs.searxng.org
+    - github.com
+    - docs.github.com
+  agent:
+    max_iterations: 32
+    max_tool_calls: 48
+    max_total_tokens: 600000
+    max_completion_tokens: 18000
+    report_reserved_tokens: 4096
+    report_reserved_total_tokens: 24000
+    require_approval: false
+    system_prompt: |
+      ...
+```
+
+Key notes:
+- `allowed_hosts` uses **exact hostname matching** (subdomains are not implicitly allowed).
+- `max_page_chars` limits the initial HTML preview returned to the model; the full extracted text (within the 2 MiB network limit) is cached locally for `search_in_page` and `read_page_section`.
+- `pdf_image` must be a 64-hex-digit `sha256:...` Podman image ID built from `Containerfile.pdf`. Omitting it disables PDF tools.
+- `report_reserved_tokens` (default `4096`) and `report_reserved_total_tokens` (default `24000`) reserve completion/total token headroom for the final `submit_research_report` phase.
+
+## Git Hygiene (`.gitignore`)
+
+Local state, run logs, checkpoints, caches, and agent project Git histories must stay out of the framework repository:
+
+```gitignore
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+.env.*
+*.log
+versions/
+runs/
+research_results/
+research_knowledge/
+research_runs/
+```
