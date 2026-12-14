@@ -26,6 +26,8 @@ research_runs/<RUN_ID>/
 python -m json.tool runs/<RUN_ID>/metrics.json
 tail -f runs/<RUN_ID>/events.jsonl
 grep 'agent_budget_status' runs/<RUN_ID>/events.jsonl | tail -n 5
+grep -E 'agent_progress_(warning|stop)' runs/<RUN_ID>/events.jsonl
+grep 'agent_context_status' runs/<RUN_ID>/events.jsonl | tail -n 5
 grep 'research_request_' runs/<RUN_ID>/events.jsonl
 
 # Inspect the latest ResearchAgent run
@@ -55,6 +57,8 @@ python -m pytest -v tests/
 python -m pytest -v tests/test_loop_detector.py
 python -m pytest -v tests/test_line_editing.py
 python -m pytest -v tests/test_supervisor_budgets.py
+python -m pytest -v tests/test_progress_detector.py
+python -m pytest -v tests/test_context_manager.py
 python -m pytest -v tests/test_research.py tests/test_document_research.py tests/test_pdf_research.py tests/test_research_persistence.py tests/test_research_efficiency.py
 python -m pytest -v tests/test_research_integration.py
 

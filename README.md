@@ -44,6 +44,7 @@ flowchart TD
 | `TestingAgent` | Runs tests in an isolated snapshot, classifies findings by root cause, and submits `TestReport` |
 | `TestRepairAgent` | Fixes verified defects in independent tests without touching implementation code |
 | `Supervisor` | Deterministic orchestration: initial development, test generation, review, split repair/review budgets, budget awareness, checkpoints, and rollback |
+| `ProgressDetector` & `ContextManager` | Detects stalled/repeated tool-outcome loops (`ProgressStalledError`) and compacts superseded historical tool outputs in the model view |
 | `ResearchCoordinator` | Opt-in synchronous bridge allowing `DeveloperAgent` to call `request_research(question)` within strict limits |
 | `ResearchAgent` | Standalone web & PDF research with SQLite FTS5 persistence, budget awareness, ranked search, and source-ID citations |
 | `WorkspaceManager` | Atomic isolated snapshots between mounted developer and testing workspaces |
@@ -56,7 +57,7 @@ flowchart TD
 agent-framework/
 ├── agents/                 # Agent roles (ToolAgent, Developer, Testing, Research)
 ├── backends/               # QwenBackend, LoopDetector, GenerationRecovery
-├── config/                 # backends.yaml, agents.yaml, sandboxes.yaml, supervisor.yaml, research.yaml
+├── config/                 # backends.yaml, agents.yaml, sandboxes.yaml, supervisor.yaml, progress.yaml, context.yaml, research.yaml
 ├── docs/                   # Detailed documentation
 ├── observability/          # RunLogger, metrics aggregation, instrumentation wrappers
 ├── orchestration/          # Supervisor, WorkspaceManager, CheckpointManager, GitManager, ResearchCoordinator

@@ -1,0 +1,6 @@
+# Per supervisor agent invocation, not a global budget.
+progress:
+    enabled: true
+    warn_after: 3
+    stop_after: 6  # null = warnings only
+    window: 24     # last 24 tool outcomes, including other tool calls

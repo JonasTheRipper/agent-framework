@@ -1,0 +1,113 @@
+Implement a reusable Job Shop Scheduling library in Rust.
+
+OBJECTIVE
+Minimize the makespan of a valid job shop schedule.
+
+RESEARCH
+Before implementation, use request_research once to investigate:
+- Job shop scheduling and dispatching heuristics.
+- Disjunctive graphs and cycle detection.
+- Simulated annealing for job shop scheduling.
+
+Document the sources, limitations, and your own design decisions.
+Do not invent research evidence.
+
+DOMAIN MODEL
+Implement public data structures for:
+- Job
+- Operation
+- Problem
+- ScheduledOperation
+- Schedule
+- SchedulingError
+
+Each operation has a machine ID and a positive processing duration.
+Operations within a job must execute in their specified order.
+
+SOLVER INTERFACE
+Define a common Solver trait so different scheduling algorithms
+can be used interchangeably.
+
+Implement three solvers:
+
+1. FIFO
+   - Deterministic dispatching heuristic.
+   - Schedule only eligible operations.
+   - Respect machine availability and job precedence.
+
+2. Shortest Processing Time (SPT)
+   - Prioritize eligible operations with shorter durations.
+   - Use deterministic tie-breaking.
+
+3. Simulated Annealing
+   - Start from a valid FIFO or SPT schedule.
+   - Represent candidates using machine operation sequences.
+   - Generate neighbors by swapping adjacent operations
+     on the same machine.
+   - Construct precedence and machine-order graph edges.
+   - Reject cyclic candidates using topological sorting.
+   - Calculate feasible start times and makespan.
+   - Implement temperature-based acceptance and cooling.
+   - Support reproducible seeded randomness.
+   - Retain the best valid solution found.
+   - Never return a result worse than the initial schedule.
+
+VALIDATION
+Implement an independent ScheduleValidator.
+
+It must detect:
+- Missing operations.
+- Duplicate operations.
+- Unknown jobs, operations or machines.
+- Incorrect processing durations.
+- Violated job precedence constraints.
+- Overlapping operations on the same machine.
+- Incorrect makespan.
+- Invalid input and integer overflow.
+
+The validator must not rely on the solver's internal state.
+
+ARCHITECTURE
+Separate the domain model, validation, graph construction
+and solver implementations into appropriate Rust modules.
+
+Use only the Rust standard library.
+Do not download dependencies.
+Do not use unsafe code.
+Do not require external services at runtime.
+
+TESTING
+Include tests for:
+- Single-job instances.
+- Single-machine instances.
+- Multiple jobs and machines.
+- Known small instances with hand-calculated makespans.
+- Invalid problem definitions.
+- Invalid schedules.
+- Cyclic machine orderings.
+- Integer overflow.
+- Deterministic FIFO and SPT behavior.
+- Reproducible simulated annealing results.
+- Zero simulated annealing iterations.
+- Invalid annealing parameters.
+- Simulated annealing never worsening its initial solution.
+- Every solver producing a valid schedule.
+
+Include this known optimal example:
+Job 0: machine 0 for 3 units, then machine 1 for 2 units.
+Job 1: machine 1 for 2 units, then machine 0 for 3 units.
+Optimal makespan: 6.
+
+Provide a runnable example comparing all three solvers
+on the same problem.
+
+Document time complexity, assumptions, limitations
+and the public API.
+
+WORKFLOW
+Prefer read_lines and replace_lines for targeted corrections.
+Avoid rewriting entire files to fix individual errors.
+Run cargo_check and cargo_test to verify implementation.
+Do not modify independent_tests.rs.
+Prioritize correctness over optional features.
+Do not claim global optimality for heuristic solutions.

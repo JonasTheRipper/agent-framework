@@ -87,6 +87,34 @@ During a run, `Supervisor` maintains a sequential `BudgetContext` and appends a 
 - Currently running repair/review attempts are already deducted. Local agent budgets reset on each new agent invocation or resume; hard budget enforcement remains unchanged in the host loop.
 - `ResearchAgent` retains its own separate `FRAMEWORK_BUDGET` mechanism and limits.
 
+### Progress Detection (`ProgressDetector`)
+
+`ProgressDetector` watches observable tool outcomes within a sliding `window` (configured in `config/progress.yaml`) per phase invocation to catch stalled loops without altering Qwen sampling or persisted conversation history:
+
+| Pattern | Warning (`warn_after`) | Hard Stop (`stop_after`) |
+|---|---|---|
+| Same tool arguments and identical explicit failure | Yes | Yes |
+| Same Rust primary compiler diagnostic and source location (ignoring build timing) | Yes | Yes |
+| Different error text with same compiler error code(s) and file/line | Yes | No |
+| Different failed edit arguments on the same path with the same error | Yes | No |
+| Same successful read with unchanged data | Yes | No |
+| Same line-edit request reports `changed: false` (revision ignored) | Yes | No |
+| Same set of failed Rust test names | Yes | No (unless entire failure & arguments are identical) |
+
+- Successful writes clear unchanged-read and relevant edit-failure streaks; successful Cargo runs clear prior Cargo failure streaks for the same project.
+- Warnings are injected as `progress_warnings` inside the transient `FRAMEWORK_BUDGET` object (at most 3 per request).
+- A hard stop only triggers **after** at least one warning has already been shown to the model and another matching outcome occurs. It raises `ProgressStalledError`, which `Supervisor` catches to pause the run via checkpoint (no automatic rollback or deletion; inspect partial edits before resuming).
+- Progress history is in-memory only and resets on each new phase invocation or resume (supervisor repair/review counters remain persisted).
+
+### Context Compaction (`ContextManager`)
+
+Before appending `FRAMEWORK_BUDGET`, `ContextManager` (configured in `config/context.yaml`) builds a temporary compacted model-facing message list while leaving the original transcript untouched (so report parsers, `ProgressDetector`, and checkpoints still see full history):
+
+- **Protected**: System/user messages, assistant text/reasoning, tool calls and arguments, message order/IDs, the latest `keep_recent_tool_batches` tool batches, research/report outputs, unknown tools, small outputs (`< min_tool_chars`), and unique unsuperseded reads.
+- **Superseded reads**: A newer successful `read_file`, `read_lines`, or `list_files` with identical decoded arguments — or a confirmed `write_file`, `edit_file`, `replace_lines`, or `insert_lines` to the exact same path — marks older reads of that target as historical.
+- **Superseded Cargo runs**: A newer complete `cargo_check`, `cargo_build`, or `cargo_test` result (not timed out/truncated/malformed) replaces older complete results for the identical command with a compact historical JSON marker retaining status and aggregate counts.
+- Unmatched/duplicated call IDs or an unfinished batch leave the message view unchanged.
+
 > [!NOTE]
 > If you ever restore `run_supervisor.py.pre_supervisor_budgets` and `orchestration/supervisor.py.pre_supervisor_budgets` (only while all agents are stopped), note that split-budget checkpoints cannot be meaningfully resumed by the older supervisor.
 

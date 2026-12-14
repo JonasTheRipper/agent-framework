@@ -1,0 +1,5 @@
+context:
+    enabled: true
+    keep_recent_tool_batches: 2
+    min_tool_chars: 800
+    soft_limit_chars: 160000

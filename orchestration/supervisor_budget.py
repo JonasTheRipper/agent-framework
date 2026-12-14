@@ -9,6 +9,11 @@ from pathlib import Path
 
 import yaml
 
+from .progress_detector import ProgressConfig, ProgressDetector
+# progress-detector:v1
+from .context_manager import ContextManager
+# context-manager:v1
+
 FIELDS = ("max_implementation_repairs", "max_test_repairs", "max_review_rounds")
 DEFAULTS = dict(zip(FIELDS, (3, 2, 6)))
 
@@ -108,15 +113,18 @@ class BudgetContext:
     """One active phase at a time; the supervisor runs agents sequentially."""
     def __init__(self, logger=None):
         self.logger = logger
+        self.progress = ProgressDetector(ProgressConfig.load(), logger)
         self.phase = None
         self.supervisor = {}
         self.counts = {}
+        self.context_manager = ContextManager()
 
     def agent(self, cls, *, backend, tool_registry, config):
         return cls(backend=BudgetedBackend(backend, self, config),
                    tool_registry=BudgetedRegistry(tool_registry, self), config=config)
 
     def begin(self, phase, supervisor):
+        self.progress.reset(phase)
         self.phase = phase
         self.supervisor = dict(supervisor)
         self.counts = dict(iterations=0, tool_calls=0, total_tokens=0, completion_tokens=0)
@@ -176,10 +184,20 @@ class BudgetedBackend:
         status = self.context.status(self.config)
         if status is None:
             return self.backend.generate(messages=messages, tools=tools)
+        model_messages, context_stats = self.context.context_manager.prepare(messages)
+        if context_stats["enabled"]:
+            if self.context.logger is not None:
+                self.context.logger.emit("agent_context_status", **context_stats)
+            if context_stats["compacted_messages"] or context_stats["soft_limit_exceeded"]:
+                status["context"] = context_stats
+        if any(m.get("role") in ("user", "tool") and isinstance(m.get("content"), str) for m in messages):
+            notices = self.context.progress.before_model()
+            if notices:
+                status["progress_warnings"] = notices
         if self.context.logger is not None:
             self.context.logger.emit("agent_budget_status", **status)
         self.context.counts["iterations"] += 1
-        response = self.backend.generate(messages=budget_messages(messages, status), tools=tools)
+        response = self.backend.generate(messages=budget_messages(model_messages, status), tools=tools)
         self.context.response(response)
         return response
 
@@ -194,4 +212,7 @@ class BudgetedRegistry:
     def execute_tool_call(self, tool_call):
         if self.context.phase is not None:
             self.context.counts["tool_calls"] += 1
-        return self.registry.execute_tool_call(tool_call)
+        result = self.registry.execute_tool_call(tool_call)
+        if self.context.phase is not None:
+            self.context.progress.observe(tool_call, result)
+        return result

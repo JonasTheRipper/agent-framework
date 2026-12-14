@@ -83,6 +83,37 @@ supervisor:
 - Passing the legacy `--max-repairs N` flag switches to a single shared repair budget with no separate review-round limit and ignores `config/supervisor.yaml` (cannot be combined with the three split flags).
 - Resumed runs (`--resume RUN_ID`) always use the limits saved in `checkpoint.json`, never the current `config/supervisor.yaml`.
 
+## `config/progress.yaml`
+
+Configures `ProgressDetector` for supervised developer, testing, test-generation, and test-repair invocations (does not affect standalone `ResearchAgent`):
+
+```yaml
+progress:
+  enabled: true
+  warn_after: 3
+  stop_after: 6  # null = warnings only
+  window: 24
+```
+
+- Counts are observations within the last `window` tool outcomes (separate per phase invocation, pattern, tool, and target).
+- Set `enabled: false` to disable progress checks temporarily, or `stop_after: null` to keep warnings without hard stops.
+
+## `config/context.yaml`
+
+Configures `ContextManager` compaction of superseded historical tool outputs in the temporary model-facing message view (read when `Supervisor` creates its `BudgetContext`; does not affect standalone `ResearchAgent`):
+
+```yaml
+context:
+  enabled: true
+  keep_recent_tool_batches: 2
+  min_tool_chars: 800
+  soft_limit_chars: 160000
+```
+
+- `keep_recent_tool_batches`: number of most recent assistant tool-call batches (and all sibling tool responses) always protected from compaction.
+- `min_tool_chars`: minimum character length of an original tool result before compaction is considered (applied only if replacement shrinks it).
+- `soft_limit_chars`: advisory character target measured on the serialized message list before appending `FRAMEWORK_BUDGET` (exceeding it is reported, not refused). Note that compacting older messages can change the prompt prefix and affect KV/prompt-cache hits; measure actual savings on `llama-server`.
+
 ## `config/research.yaml`
 
 Configures SearXNG, HTML/PDF fetching, the SQLite FTS5 knowledge store, and the `ResearchAgent`:

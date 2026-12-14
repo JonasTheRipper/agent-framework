@@ -177,6 +177,8 @@ python enable_loop_metrics.py --check
 python enable_research_integration.py --check
 python enable_line_editing.py --check
 python enable_supervisor_budgets.py --check
+python enable_progress_detector.py --check
+python enable_context_manager.py --check
 ```
 
 Do not re-run older installers (`enable_observability.py`, etc.) over already-patched files (`run_supervisor.py` / `orchestration/supervisor.py`).
