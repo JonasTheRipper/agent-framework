@@ -32,8 +32,22 @@ def main():
         backend = QwenBackend(yaml.safe_load(f)['backends']['qwen'])
     session = ResearchTools(SearXNGProvider(config['search_port'], config['search_timeout'], config['max_results']),
         WebpageReader(config['allowed_hosts'], config['page_timeout'], config['max_page_chars']),
+<<<<<<< Updated upstream
         config['max_searches'], config['max_fetches'])
     agent = ResearchAgent(backend, ToolRegistry(), config['agent'], session)
+=======
+        config['max_searches'], config['max_fetches'], config.get('max_document_reads', 24))
+    agent_config = dict(config['agent'])
+    agent_config['system_prompt'] += (
+        '\nUse search_in_page for relevant passages beyond the initial preview, '
+        'and read_page_section for precise context. Prefer original papers. '
+        'Use exact identifiers from source URLs, not remembered or approximate IDs. '
+        'Every substantive summary claim must also appear in a cited finding. '
+        'Use complete sentences and check the final finding is not cut off. '
+        'Do not infer that a retrieved page proves claims outside the excerpts read.'
+    )
+    agent = ResearchAgent(backend, ToolRegistry(), agent_config, session)
+>>>>>>> Stashed changes
     try:
         report = agent.run_report(task)
     except (RuntimeError, KeyboardInterrupt) as e:

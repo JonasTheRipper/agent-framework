@@ -36,6 +36,7 @@ class TextExtractor(HTMLParser):
 class Page:
     text: str
     truncated: bool
+    document: str | None = None  # bounded full extracted text, never sent automatically
 
 
 class WebpageReader:
@@ -78,4 +79,4 @@ class WebpageReader:
             text = parser.text()
         if not text.strip():
             raise ResearchError('No readable text found')
-        return Page(text[:self.max_chars], len(text) > self.max_chars)
+        return Page(text[:self.max_chars], len(text) > self.max_chars, text)

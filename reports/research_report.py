@@ -2,6 +2,13 @@ from dataclasses import dataclass, asdict
 
 
 @dataclass(frozen=True)
+class ResearchExcerpt:
+    start: int
+    end: int
+    text: str
+
+
+@dataclass(frozen=True)
 class ResearchSource:
     source_id: str
     title: str
@@ -11,6 +18,7 @@ class ResearchSource:
     access: str  # snippet or page
     excerpt: str = ''
     truncated: bool = False
+    sections: tuple[ResearchExcerpt, ...] = ()
 
 
 @dataclass(frozen=True)

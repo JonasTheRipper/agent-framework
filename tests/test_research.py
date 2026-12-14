@@ -86,7 +86,7 @@ def test_registry_has_no_execution_tools():
     registry = ToolRegistry()
     for tool in create_research_tools(ResearchTools(Provider(), Reader())):
         registry.register(tool)
-    assert {s['function']['name'] for s in registry.get_schemas()} == {'search_web','search_documentation','search_papers','fetch_webpage'}
+    assert {s['function']['name'] for s in registry.get_schemas()} == {'search_web','search_documentation','search_papers','fetch_webpage','search_in_page','read_page_section'}
 
 
 class FakeBackend:
