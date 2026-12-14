@@ -8,14 +8,14 @@ backends:
     max_tokens: 8192
     timeout: 600
     max_generation_retries: 1
+    repeat_penalty: 1.0
+    dry_multiplier: 0.0
 
     stream: true
     show_reasoning: true
 
-    temperature: 0.6
-    repeat_penalty: 1.05
+    temperature: 0.2
     repeat_last_n: 1024
-    dry_multiplier: 0.8
     dry_base: 1.75
     dry_allowed_length: 4
     dry_penalty_last_n: 2048

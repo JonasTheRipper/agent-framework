@@ -86,7 +86,7 @@ class PodmanPdfExtractor:
         if pages and pages[-1] == '':
             pages.pop()  # pdftotext terminates every page with a form feed
         truncated = len(pages) > self.max_pages
-        pages = tuple(p.strip() for p in pages[:self.max_pages])
+        pages = tuple(''.join(c if c.isprintable() or c in '\n\t' else ' ' for c in p).strip() for p in pages[:self.max_pages])
         if not any(pages):
             raise ResearchError('PDF has no extracted text; OCR is not supported')
         return pages, truncated

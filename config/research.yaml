@@ -3,6 +3,9 @@ research:
   search_timeout: 20
   max_results: 6
   max_searches: 8
+  knowledge_max_mib: 128
+  knowledge_ttl_days: 30
+  knowledge_max_entries: 256
   max_fetches: 8
   page_timeout: 15
   pdf_image: "sha256:7a87f4236a6769394d82bb31cc285002e3125c677b796923bb5c6af8717b5e26"
@@ -28,6 +31,8 @@ research:
     max_iterations: 32
     max_tool_calls: 48
     max_total_tokens: 600000
+    report_reserved_tokens: 4096
+    report_reserved_total_tokens: 24000
     max_completion_tokens: 18000
     require_approval: false
     system_prompt: |
@@ -48,3 +53,13 @@ research:
       separate final tool call. If no evidence was available, submit no findings
       and explain the limitation. After successful submission, call no more tools
       and finish with a brief confirmation.
+      Reason efficiently and focus on actionable conclusions.
+
+      - Avoid internal monologues and redundant self-corrections.
+      - Do not reconsider established facts without new evidence.
+      - If uncertain, use an appropriate tool instead of guessing repeatedly.
+      - Never repeat the same reasoning with different wording.
+      - If a detail cannot be verified after two attempts,
+        explicitly mark it as unknown and continue.
+      - Once sufficient evidence is available, finish the task.
+      - Prefer concise reasoning followed by a concrete action.

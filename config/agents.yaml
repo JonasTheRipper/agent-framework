@@ -48,10 +48,21 @@ agents:
       Stop once the task requirements are met.
       Avoid unnecessary changes and tests.
 
+      Reason efficiently and focus on actionable conclusions.
+
+      - Avoid internal monologues and redundant self-corrections.
+      - Do not reconsider established facts without new evidence.
+      - If uncertain, use an appropriate tool instead of guessing repeatedly.
+      - Never repeat the same reasoning with different wording.
+      - If a detail cannot be verified after two attempts,
+        explicitly mark it as unknown and continue.
+      - Once sufficient evidence is available, finish the task.
+      - Prefer concise reasoning followed by a concrete action.
+
   rust_developer:
     max_iterations: 30
     max_tool_calls: 60
-    max_total_tokens: 300000
+    max_total_tokens: 600000
     max_completion_tokens: 25000
     require_approval: false
     system_prompt: |
@@ -96,6 +107,17 @@ agents:
 
       Stop once the task requirements are met.
       Avoid unnecessary changes and tests.
+
+      Reason efficiently and focus on actionable conclusions.
+
+      - Avoid internal monologues and redundant self-corrections.
+      - Do not reconsider established facts without new evidence.
+      - If uncertain, use an appropriate tool instead of guessing repeatedly.
+      - Never repeat the same reasoning with different wording.
+      - If a detail cannot be verified after two attempts,
+        explicitly mark it as unknown and continue.
+      - Once sufficient evidence is available, finish the task.
+      - Prefer concise reasoning followed by a concrete action.
   rust_testing:
     max_iterations: 30
     max_tool_calls: 60
@@ -235,3 +257,13 @@ agents:
 
       Do not modify files in review-only mode.
       The supervisor will assign test repairs separately.
+      Reason efficiently and focus on actionable conclusions.
+
+      - Avoid internal monologues and redundant self-corrections.
+      - Do not reconsider established facts without new evidence.
+      - If uncertain, use an appropriate tool instead of guessing repeatedly.
+      - Never repeat the same reasoning with different wording.
+      - If a detail cannot be verified after two attempts,
+        explicitly mark it as unknown and continue.
+      - Once sufficient evidence is available, finish the task.
+      - Prefer concise reasoning followed by a concrete action.

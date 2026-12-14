@@ -41,6 +41,9 @@ def make_registry(sandboxes, workspace, review=False):
     return registry
 
 
+# research-integration:v1
+from orchestration.research_coordinator import with_research_tool, research_developer_config
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--project")
@@ -54,6 +57,8 @@ def main():
     parser.add_argument("--versions-dir", help="Local Git history directory (default: versions)")
     parser.add_argument("--auto-rollback", action="store_true", default=None,
                         help="Restore previous version when comparable test counts worsen")
+    parser.add_argument("--enable-research", action="store_true", help="Allow the developer to delegate public Internet research")
+    parser.add_argument("--research-max-requests", type=int, choices=range(1, 6), help="Research requests per run (default 2)")
     args = parser.parse_args()
     checkpoints = ObservedCheckpointManager(args.runs_dir)
     with checkpoints.exclusive():
@@ -122,8 +127,8 @@ def run(args, checkpoints, task):
 
     developer = DeveloperAgent(
         backend=backend,
-        tool_registry=ObservedToolRegistry(make_registry(sandboxes, dev_workspace), checkpoints.logger),
-        config=agents["rust_developer"],
+        tool_registry=with_research_tool(ObservedToolRegistry(make_registry(sandboxes, dev_workspace), checkpoints.logger), checkpoints, Path(__file__).resolve().parent, args.enable_research, args.research_max_requests),
+        config=research_developer_config(agents["rust_developer"], args.enable_research),
     )
     review_config = dict(agents["rust_testing"])
     review_config["system_prompt"] += (

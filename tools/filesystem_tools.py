@@ -128,6 +128,8 @@ def create_filesystem_tools(sandbox: PythonSandbox) -> list[Tool]:
         return {'type': 'object', 'properties': properties,
                 'required': required, 'additionalProperties': False}
 
+    # line-editing:v1
+    from .line_editing import create_line_tools
     return [
         Tool('list_files', 'List a workspace directory (default: current directory).',
              schema({'path': {**path, 'default': '.'}}, []), filesystem.list_files),
@@ -142,4 +144,4 @@ def create_filesystem_tools(sandbox: PythonSandbox) -> list[Tool]:
              schema({'path': path.copy(), 'old_content': {'type': 'string', 'minLength': 1, 'maxLength': 8000},
                      'new_content': {'type': 'string', 'maxLength': 8000}},
                     ['path', 'old_content', 'new_content']), filesystem.edit_file),
-    ]
+    ] + create_line_tools(sandbox)
