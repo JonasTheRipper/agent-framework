@@ -9,6 +9,10 @@ from agents.testing_agent import TestingAgent
 from agents.tool_agent import ToolAgent
 from backends.qwen_backend import QwenBackend
 from orchestration.supervisor import Supervisor
+from orchestration.supervisor_budget import (
+    FIELDS, BudgetContext, add_arguments, configure_new, restore_arguments,
+)
+# supervisor-budgets:v1
 from observability.checkpoints import ObservedCheckpointManager
 from observability.instrumentation import ObservedBackend, ObservedToolRegistry
 from orchestration.git_manager import GitManager
@@ -59,19 +63,22 @@ def main():
                         help="Restore previous version when comparable test counts worsen")
     parser.add_argument("--enable-research", action="store_true", help="Allow the developer to delegate public Internet research")
     parser.add_argument("--research-max-requests", type=int, choices=range(1, 6), help="Research requests per run (default 2)")
+    add_arguments(parser)
     args = parser.parse_args()
     checkpoints = ObservedCheckpointManager(args.runs_dir)
     with checkpoints.exclusive():
         if args.resume:
             if any(value is not None for value in (
                 args.project, args.previous_review, args.max_repairs, args.min_tests,
-                args.versions_dir, args.auto_rollback, args.mode, args.task_file
+                args.versions_dir, args.auto_rollback, args.mode, args.task_file,
+                *(getattr(args, key) for key in FIELDS)
             )):
                 parser.error("--resume uses the original project and limits; do not override them.")
             state = checkpoints.load(args.resume)
             checkpoints.observe_resume(state)
             for key in ("project", "previous_review", "max_repairs", "min_tests"):
                 setattr(args, key, state["settings"][key])
+            restore_arguments(args, state["settings"])
             task = state["task"]
             args.mode = state["settings"].get("mode", "maintenance")
             # Older checkpoints predate Git integration and resume unchanged.
@@ -81,7 +88,10 @@ def main():
             if args.project is None:
                 parser.error("--project is required for new runs.")
             args.mode = args.mode or "maintenance"
-            args.max_repairs = 2 if args.max_repairs is None else args.max_repairs
+            try:
+                configure_new(args)
+            except (OSError, ValueError, yaml.YAMLError) as error:
+                parser.error(str(error))
             args.min_tests = 1 if args.min_tests is None else args.min_tests
             args.versions_dir = args.versions_dir or "versions"
             args.auto_rollback = bool(args.auto_rollback)
@@ -125,7 +135,8 @@ def run(args, checkpoints, task):
             raise ValueError("No successful review seed found. Specify --previous-review explicitly.")
         print(f"Review seed: {args.previous_review or 'none (new independent tests)'}", flush=True)
 
-    developer = DeveloperAgent(
+    budget_context = BudgetContext(checkpoints.logger)
+    developer = budget_context.agent(DeveloperAgent,
         backend=backend,
         tool_registry=with_research_tool(ObservedToolRegistry(make_registry(sandboxes, dev_workspace), checkpoints.logger), checkpoints, Path(__file__).resolve().parent, args.enable_research, args.research_max_requests),
         config=research_developer_config(agents["rust_developer"], args.enable_research),
@@ -137,7 +148,7 @@ def run(args, checkpoints, task):
         "tests and submit the structured report. This overrides earlier instructions "
         "to create additional tests. Report any test defect without editing it."
     )
-    tester = TestingAgent(
+    tester = budget_context.agent(TestingAgent,
         backend=backend,
         tool_registry=ObservedToolRegistry(make_registry(sandboxes, test_workspace, review=True), checkpoints.logger),
         config=review_config,
@@ -162,7 +173,7 @@ def run(args, checkpoints, task):
                 "If uncertain, leave the test unchanged and explain the limitation."
             ),
         }
-        agent = ToolAgent(backend=backend, tool_registry=ObservedToolRegistry(registry, checkpoints.logger), config=config)
+        agent = budget_context.agent(ToolAgent, backend=backend, tool_registry=ObservedToolRegistry(registry, checkpoints.logger), config=config)
         return agent.run(task)
 
     def generate_tests(snapshot, task):
@@ -192,7 +203,7 @@ def run(args, checkpoints, task):
                 "Do not speculate about test results."
             ),
         }
-        return ToolAgent(backend=backend, tool_registry=ObservedToolRegistry(registry, checkpoints.logger), config=config).run(
+        return budget_context.agent(ToolAgent, backend=backend, tool_registry=ObservedToolRegistry(registry, checkpoints.logger), config=config).run(
             f"Create independent tests for the crate in directory {snapshot.project}.\n"
             f"Read its Cargo.toml, source and existing tests first.\nOriginal task:\n{task}"
         )
@@ -200,7 +211,11 @@ def run(args, checkpoints, task):
     supervisor = Supervisor(developer, tester, manager, args.max_repairs, args.min_tests,
                             test_repairer=repair_tests, checkpoint_manager=checkpoints,
                             git_manager=git, auto_rollback=args.auto_rollback,
-                            mode=args.mode, test_generator=generate_tests)
+                            mode=args.mode, test_generator=generate_tests,
+                            max_implementation_repairs=args.max_implementation_repairs,
+                            max_test_repairs=args.max_test_repairs,
+                            max_review_rounds=args.max_review_rounds,
+                            budget_context=budget_context)
     result = supervisor.run(args.project, args.previous_review, task, resume_id=args.resume)
     print("\n=== Supervisor Result ===")
     print(json.dumps({
@@ -209,6 +224,9 @@ def run(args, checkpoints, task):
         "reason": result.reason,
         "repairs": result.repairs,
         "test_repairs": result.test_repairs,
+        "implementation_repairs": result.repairs - result.test_repairs,
+        "review_attempts": result.review_attempts,
+        "budget_status": result.budget_status,
         "test_candidate": result.test_candidate,
         "git_events": result.git_events,
         "rounds": [

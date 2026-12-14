@@ -8,6 +8,8 @@ import re
 from pathlib import Path
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+from .supervisor_budget import RepairLimits
+# supervisor-budgets:v1
 
 if TYPE_CHECKING:
     from agents.developer_agent import DeveloperAgent
@@ -33,6 +35,8 @@ class SupervisorResult:
     test_repairs: int = 0
     test_candidate: str | None = None
     git_events: tuple[dict, ...] = ()
+    review_attempts: int = 0
+    budget_status: dict | None = None
 
 
 def independent_test_bytes(snapshot: WorkspaceSnapshot, *, optional=False) -> bytes | None:
@@ -62,15 +66,25 @@ def independent_test_digest(snapshot: WorkspaceSnapshot, *, optional=False) -> s
 
 class Supervisor:
     def __init__(self, developer: DeveloperAgent, tester: TestingAgent,
-                 workspace_manager: WorkspaceManager, max_repairs: int = 2,
+                 workspace_manager: WorkspaceManager, max_repairs: int | None = None,
                  min_tests: int = 1, test_repairer=None, checkpoint_manager=None,
                  git_manager=None, auto_rollback: bool = False,
-                 mode: str = "maintenance", test_generator=None):
-        if max_repairs < 0 or min_tests < 1:
+                 mode: str = "maintenance", test_generator=None, *,
+                 max_implementation_repairs=None, max_test_repairs=None,
+                 max_review_rounds=None, budget_context=None):
+        if max_repairs is None:
+            if type(max_implementation_repairs) is int and type(max_test_repairs) is int:
+                max_repairs = max_implementation_repairs + max_test_repairs
+            else:
+                max_repairs = 2
+        if type(max_repairs) is not int or max_repairs < 0 or min_tests < 1:
             raise ValueError("Invalid repair limit or minimum test count.")
         self.developer = developer
         self.tester = tester
         self.workspace_manager = workspace_manager
+        self.repair_limits = RepairLimits(max_repairs, max_implementation_repairs,
+                                          max_test_repairs, max_review_rounds)
+        self.budget_context = budget_context
         self.max_repairs = max_repairs
         self.min_tests = min_tests
         self.test_repairer = test_repairer
@@ -93,6 +107,7 @@ class Supervisor:
             "developer_workspace": str(self.workspace_manager.developer_workspace),
             "testing_workspace": str(self.workspace_manager.testing_workspace),
         }
+        settings.update(self.repair_limits.settings())
         if self.git_manager is not None:
             settings.update(versions_root=str(self.git_manager.root),
                             auto_rollback=self.auto_rollback)
@@ -107,6 +122,7 @@ class Supervisor:
         rounds = []
         repairs = 0
         test_repairs = 0
+        review_attempts = 0
         test_candidate = None
         review_seed = previous_review
         git = self.git_manager
@@ -124,6 +140,17 @@ class Supervisor:
                 raise ValueError("Checkpoint settings or task do not match.")
             repairs = state["repairs"]
             test_repairs = state["test_repairs"]
+            review_attempts = state.get("review_attempts", len(state["rounds"]))
+            if (type(review_attempts) is not int or review_attempts < len(state["rounds"])
+                    or type(repairs) is not int or type(test_repairs) is not int
+                    or not 0 <= test_repairs <= repairs):
+                raise ValueError("Invalid checkpoint budget counters.")
+            if self.repair_limits.split and (("review_attempts" not in state
+                    and (state["phase"] != "review_pending" or repairs or state["rounds"]))
+                    or review_attempts > self.repair_limits.reviews
+                    or repairs - test_repairs > self.repair_limits.implementation
+                    or test_repairs > self.repair_limits.test):
+                raise ValueError("Invalid split budget checkpoint.")
             test_candidate = state["test_candidate"]
             review_seed = state["review_seed"]
             git_events = state.get("git_events", [])
@@ -148,15 +175,27 @@ class Supervisor:
             print(f"Run ID: {state['run_id']}", flush=True)
             if state["phase"] == "finished":
                 return SupervisorResult(project, state["status"], state["reason"],
-                                        tuple(rounds), repairs, test_repairs, test_candidate, tuple(git_events))
+                                        tuple(rounds), repairs, test_repairs, test_candidate, tuple(git_events),
+                                        review_attempts, self.repair_limits.status(repairs, test_repairs, review_attempts, len(rounds)))
             if resume_id:
                 print(f"Resuming from {state['phase']}: starting a fresh review; "
                       "previous repair attempts remain counted.", flush=True)
+
+        def budget_status():
+            return self.repair_limits.status(repairs, test_repairs, review_attempts, len(rounds))
+
+        def begin_budget(phase):
+            if self.budget_context is not None:
+                self.budget_context.begin(phase, budget_status())
+
+        def review_available():
+            return not self.repair_limits.split or review_attempts < self.repair_limits.reviews
 
         def checkpoint(phase, *, active_snapshot=None, status=None, reason=None):
             if manager is None:
                 return
             state.update(phase=phase, repairs=repairs, test_repairs=test_repairs,
+                         review_attempts=review_attempts, budget_status=budget_status(),
                          test_candidate=test_candidate, review_seed=review_seed,
                          active_snapshot=active_snapshot, status=status, reason=reason,
                          git_events=git_events, pending_git=pending_git,
@@ -169,7 +208,7 @@ class Supervisor:
         def finish(status, reason, *, resumable=False):
             checkpoint("paused" if resumable else "finished", status=status, reason=reason)
             return SupervisorResult(project, status, reason, tuple(rounds), repairs,
-                                    test_repairs, test_candidate, tuple(git_events))
+                                    test_repairs, test_candidate, tuple(git_events), review_attempts, budget_status())
 
         def capture(label):
             result = git.checkpoint(project, label)
@@ -205,6 +244,7 @@ class Supervisor:
                     development_started = True
                     checkpoint("development_running")
                 print("\n=== Initial development ===", flush=True)
+                begin_budget("initial_development")
                 self.developer.run(
                     f"Implement the following task in the Rust crate {project}/ only. "
                     f"If it does not exist, initialize it with cargo_new using project={project}. "
@@ -230,6 +270,7 @@ class Supervisor:
                     raise ValueError("Developer crate contains reserved independent_tests.rs.")
                 checkpoint("test_generation_running", active_snapshot=candidate.project)
                 print("\n=== Independent test generation ===", flush=True)
+                begin_budget("test_generation")
                 self.test_generator(candidate, task)
                 after = independent_test_bytes(candidate)
                 if not after.startswith(before) or not after[len(before):].strip():
@@ -258,9 +299,16 @@ class Supervisor:
         # repair candidates are never promoted; partial developer changes remain.
         # Review numbers are independent of repair counts (resume can add reviews).
         while True:
+            if not review_available():
+                return finish("review_limit", "Maximum review attempts reached.")
             number = len(rounds) + 1
             checkpoint("review_pending")
-            print(f"\n=== Review {number} (repairs {repairs}/{self.max_repairs}) ===", flush=True)
+            if self.repair_limits.split:
+                print(f"\n=== Review {number} (attempt {review_attempts + 1}/{self.repair_limits.reviews}; "
+                      f"implementation repairs {repairs - test_repairs}/{self.repair_limits.implementation}; "
+                      f"test repairs {test_repairs}/{self.repair_limits.test}) ===", flush=True)
+            else:
+                print(f"\n=== Review {number} (repairs {repairs}/{self.max_repairs}) ===", flush=True)
             review_commit = None
             try:
                 if git is not None:
@@ -273,7 +321,9 @@ class Supervisor:
                 seed_digest = independent_test_digest(snapshot, optional=True) if git is not None else None
             except (RuntimeError, ValueError, OSError) as error:
                 return finish("needs_review", f"Cannot prepare review: {error}", resumable=True)
+            review_attempts += 1
             checkpoint("review_running", active_snapshot=snapshot.project)
+            begin_budget("review")
             review_task = (
                 f"Review the existing crate in directory {snapshot.project}. "
                 f"Use exactly {snapshot.project} as the project argument for "
@@ -358,7 +408,7 @@ class Supervisor:
                     return finish("needs_review", "Tests passed but severe verified findings remain.")
             if report.status not in {"failed", "passed"}:
                 return finish("inconclusive", "Unexpected test status.")
-            if repairs >= self.max_repairs:
+            if not self.repair_limits.split and repairs >= self.max_repairs:
                 return finish("repair_limit", "Maximum repair attempts reached.")
             actionable = [f for f in report.findings if f.verified and f.severity != "info"]
             # Optional/documentation findings do not explain a failing test suite.
@@ -369,6 +419,11 @@ class Supervisor:
             # fresh evidence before touching the implementation. Unknown or
             # environment failures remain deliberately non-automatic.
             if categories in ({"test_defect"}, {"test_defect", "implementation_defect"}):
+                denied = self.repair_limits.denial("test", repairs, test_repairs)
+                if denied:
+                    return finish("repair_limit", denied)
+                if not review_available():
+                    return finish("review_limit", "No review slot remains to verify a test repair.")
                 if self.test_repairer is None:
                     return finish("needs_review", "Test repair agent is unavailable.")
                 if review_seed is None:
@@ -397,6 +452,7 @@ class Supervisor:
                 )
                 try:
                     before = independent_test_digest(candidate)
+                    begin_budget("test_repair")
                     self.test_repairer(candidate, repair_task)
                     after = independent_test_digest(candidate)
                 except (RuntimeError, ValueError, OSError) as error:
@@ -411,7 +467,12 @@ class Supervisor:
             if categories != {"implementation_defect"}:
                 return finish("needs_review", "Failure has no unambiguous verified implementation or test defect.")
 
-            print(f"\n=== Repair {repairs + 1}/{self.max_repairs} ===", flush=True)
+            denied = self.repair_limits.denial("implementation", repairs, test_repairs)
+            if denied:
+                return finish("repair_limit", denied)
+            if not review_available():
+                return finish("review_limit", "No review slot remains to verify an implementation repair.")
+            print(f"\n=== Implementation repair {repairs - test_repairs + 1} ===", flush=True)
             repair_task = (
                 f"Fix the implementation of the original Rust crate at {project}/.\n"
                 f"Maintenance goal: {task}\n"
@@ -437,6 +498,7 @@ class Supervisor:
             repairs += 1
             checkpoint("implementation_repair_running")
             try:
+                begin_budget("implementation_repair")
                 self.developer.run(repair_task)
             except RuntimeError as error:
                 return finish("needs_review", f"Implementation repair aborted: {error}", resumable=True)

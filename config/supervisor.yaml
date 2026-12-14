@@ -1,0 +1,5 @@
+# Defaults for NEW supervisor runs. Resume uses limits saved in checkpoint.json.
+supervisor:
+    max_implementation_repairs: 3
+    max_test_repairs: 2
+    max_review_rounds: 6
