@@ -28,12 +28,22 @@ class ResearchAgent(ToolAgent):
         for finding in findings:
             refs = tuple(finding['source_ids'])
             confidence = finding['confidence']
-            if confidence == 'high' and not any(self.research_tools.sources[sid].access == 'page' for sid in refs):
-                return {'error': 'High confidence requires at least one retrieved page; downgrade snippet-only claims'}
+            if confidence == 'high' and not any(
+                self._has_read_evidence(self.research_tools.sources[sid]) for sid in refs
+            ):
+                return {'error': 'High confidence requires a retrieved webpage or an actually read PDF passage; downgrade unsupported claims'}
             records.append(ResearchFinding(finding['claim'], refs, confidence))
         self._submission = ResearchReport(self._question, summary, tuple(records),
             tuple(self.research_tools.sources[sid] for sid in ids), tuple(limitations))
         return {'accepted': True}
+
+    @staticmethod
+    def _has_read_evidence(source):
+        if source.access == 'page':
+            return True
+        if source.access == 'pdf':
+            return any(section.page is not None for section in source.sections)
+        return False
 
     def run_report(self, task):
         self.research_tools.reset()

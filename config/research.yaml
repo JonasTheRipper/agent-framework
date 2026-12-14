@@ -5,7 +5,9 @@ research:
   max_searches: 8
   max_fetches: 8
   page_timeout: 15
-  max_document_reads: 24
+  pdf_image: "sha256:7a87f4236a6769394d82bb31cc285002e3125c677b796923bb5c6af8717b5e26"
+  max_pdf_fetches: 4
+  max_document_reads: 40
   max_page_chars: 12000
   allowed_hosts:
     - doc.rust-lang.org
@@ -23,9 +25,9 @@ research:
     - github.com
     - docs.github.com
   agent:
-    max_iterations: 16
-    max_tool_calls: 24
-    max_total_tokens: 300000
+    max_iterations: 32
+    max_tool_calls: 48
+    max_total_tokens: 600000
     max_completion_tokens: 18000
     require_approval: false
     system_prompt: |

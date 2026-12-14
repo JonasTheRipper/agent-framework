@@ -6,6 +6,7 @@ class ResearchExcerpt:
     start: int
     end: int
     text: str
+    page: int | None = None
 
 
 @dataclass(frozen=True)
@@ -15,10 +16,13 @@ class ResearchSource:
     url: str
     snippet: str
     retrieved_at: str
-    access: str  # snippet or page
+    access: str  # snippet, page or pdf
     excerpt: str = ''
     truncated: bool = False
     sections: tuple[ResearchExcerpt, ...] = ()
+    pdf_url: str | None = None
+    pdf_pages: int = 0
+    pdf_truncated: bool = False
 
 
 @dataclass(frozen=True)
