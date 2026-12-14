@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Agent Framework Console</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <div>
+          <div class="brand-title">Agent Framework</div>
+          <div class="brand-sub">Localhost Control Plane</div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-btn active" data-view="dashboard">Dashboard</button>
+        <button class="nav-btn" data-view="launcher">Launch Run</button>
+        <button class="nav-btn" data-view="console">Live Console</button>
+        <button class="nav-btn" data-view="reports">Reports</button>
+        <button class="nav-btn" data-view="git">Git &amp; Snapshots</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="health-mini" id="sidebar-health">Checking services…</div>
+        <button class="btn btn-ghost btn-sm" id="refresh-all-btn">Refresh</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <!-- DASHBOARD -->
+      <section class="view active" id="view-dashboard">
+        <header class="view-header">
+          <div>
+            <h1>System Overview</h1>
+            <p class="muted">Local LLM, search provider, sandboxed workspaces, and recent runs.</p>
+          </div>
+          <button class="btn btn-primary" id="quick-launch-btn">+ New Run</button>
+        </header>
+
+        <div class="grid-3" id="health-cards"></div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Recent Runs</h2>
+            <span class="muted" id="runs-count">0 runs</span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Run ID</th>
+                  <th>Mode</th>
+                  <th>Project</th>
+                  <th>Phase</th>
+                  <th>Status</th>
+                  <th>Tokens</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="runs-table-body">
+                <tr><td colspan="7" class="muted">Loading runs…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- LAUNCHER -->
+      <section class="view" id="view-launcher">
+        <header class="view-header">
+          <div>
+            <h1>Launch Run</h1>
+            <p class="muted">Start a supervised Rust development/maintenance workflow or a standalone research session.</p>
+          </div>
+        </header>
+
+        <div class="card">
+          <form id="launch-form" class="form-grid">
+            <div class="form-row">
+              <label for="run-kind">Workflow</label>
+              <select id="run-kind">
+                <option value="development">Supervisor — Development (new feature + independent tests)</option>
+                <option value="maintenance">Supervisor — Maintenance (review &amp; repair)</option>
+                <option value="research">ResearchAgent — Web &amp; Paper Research</option>
+              </select>
+            </div>
+
+            <div class="form-row supervisor-only">
+              <label for="run-project">Rust Crate / Project Name</label>
+              <div class="input-combo">
+                <input id="run-project" type="text" placeholder="e.g. generic_stack" list="project-list" />
+                <datalist id="project-list"></datalist>
+              </div>
+            </div>
+
+            <div class="form-row supervisor-only">
+              <label for="run-seed">Previous Review Seed (optional)</label>
+              <input id="run-seed" type="text" placeholder="Auto-detect latest successful review seed" />
+            </div>
+
+            <div class="form-row-inline supervisor-only">
+              <div>
+                <label for="run-max-repairs">Max Repairs</label>
+                <input id="run-max-repairs" type="number" min="0" max="20" value="2" />
+              </div>
+              <div>
+                <label for="run-min-tests">Min Tests</label>
+                <input id="run-min-tests" type="number" min="1" max="500" value="1" />
+              </div>
+            </div>
+
+            <div class="form-row">
+              <label for="task-template">Load Template from <code>tasks/</code></label>
+              <select id="task-template">
+                <option value="">— Write custom prompt —</option>
+              </select>
+            </div>
+
+            <div class="form-row full-width">
+              <label for="run-task">Task / Research Query</label>
+              <textarea id="run-task" rows="6" placeholder="Describe the feature, maintenance goal, or research question…"></textarea>
+            </div>
+
+            <div class="form-row-checks full-width">
+              <label class="checkbox-label supervisor-only">
+                <input type="checkbox" id="run-auto-rollback" />
+                Enable conservative auto-rollback on test regression
+              </label>
+              <label class="checkbox-label">
+                <input type="checkbox" id="run-require-approval" />
+                Require interactive approval before each tool call
+              </label>
+            </div>
+
+            <div class="form-actions full-width">
+              <button type="submit" class="btn btn-primary">Start Run</button>
+              <span class="error-text" id="launch-error"></span>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- LIVE CONSOLE -->
+      <section class="view" id="view-console">
+        <header class="view-header">
+          <div>
+            <h1 id="console-title">Live Console</h1>
+            <p class="muted" id="console-subtitle">Select a run from Dashboard or launch a new one.</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-danger hidden" id="cancel-run-btn">Stop / Pause</button>
+            <button class="btn btn-primary hidden" id="resume-run-btn">Resume Run</button>
+            <button class="btn btn-ghost" id="view-report-shortcut-btn">Open Report</button>
+          </div>
+        </header>
+
+        <div id="approval-banner" class="approval-banner hidden"></div>
+
+        <div class="console-layout">
+          <div class="card stream-card">
+            <div class="card-header">
+              <h2>Live Stream &amp; Tool Trace</h2>
+              <span class="badge" id="stream-status-badge">idle</span>
+            </div>
+            <div class="stream-log" id="stream-log">
+              <div class="muted">No run selected.</div>
+            </div>
+          </div>
+
+          <div class="side-panels">
+            <div class="card">
+              <div class="card-header"><h2>Metrics</h2></div>
+              <div id="console-metrics" class="kv-list muted">No metrics yet.</div>
+            </div>
+
+            <div class="card">
+              <div class="card-header"><h2>Checkpoints &amp; Events</h2></div>
+              <div id="console-events" class="mini-events muted">No events yet.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- REPORTS -->
+      <section class="view" id="view-reports">
+        <header class="view-header">
+          <div>
+            <h1>Reports Inspector</h1>
+            <p class="muted" id="reports-subtitle">Structured TestReports and ResearchReports for the selected run.</p>
+          </div>
+          <div class="header-actions">
+            <select id="report-run-select"></select>
+          </div>
+        </header>
+
+        <div id="reports-content" class="stack">
+          <div class="card muted">Select a run to inspect its reports.</div>
+        </div>
+      </section>
+
+      <!-- GIT & SNAPSHOTS -->
+      <section class="view" id="view-git">
+        <header class="view-header">
+          <div>
+            <h1>Git History &amp; Snapshots</h1>
+            <p class="muted">Inspect local bare-repo checkpoints, diffs, rollbacks, and testing workspace disk usage.</p>
+          </div>
+          <div class="header-actions">
+            <select id="git-project-select"></select>
+          </div>
+        </header>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <h2>Commit History</h2>
+              <button class="btn btn-ghost btn-sm" id="compare-diff-btn" disabled>Compare Selected</button>
+            </div>
+            <div id="git-commits" class="commit-list muted">Select a project.</div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>Diff Viewer</h2>
+              <span class="muted" id="diff-meta"></span>
+            </div>
+            <pre id="git-diff-output" class="diff-viewer muted">Select two commits to view diff.</pre>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Testing Snapshots &amp; Rollback Backups</h2>
+            <span class="muted" id="snapshots-summary"></span>
+          </div>
+          <div id="snapshots-list" class="table-wrap muted">Loading snapshots…</div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

@@ -1,11 +1,13 @@
 import os
 import selectors
 import subprocess
+import threading
 import time
 
 from pathlib import Path
 from uuid import uuid4
 
+from runtime.events import RunCancelledError
 from .abstract_sandbox import (
     AbstractSandbox,
     ExecutionResult,
@@ -13,7 +15,7 @@ from .abstract_sandbox import (
 
 class PodmanSandbox(AbstractSandbox):
 
-    def __init__(self, config: dict):
+    def __init__(self, config: dict, *, cancel_event: threading.Event | None = None):
 
         if os.geteuid() == 0:
             raise RuntimeError(
@@ -34,6 +36,7 @@ class PodmanSandbox(AbstractSandbox):
         self.max_output_bytes = config.get(
             "max_output_bytes", 65536
         )
+        self.cancel_event = cancel_event
 
         if self.max_output_bytes <= 0:
             raise ValueError(
@@ -107,7 +110,11 @@ class PodmanSandbox(AbstractSandbox):
 
         timed_out = False
         output_limit_exceeded = False
+        cancelled = False
         completed = False
+
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            raise RunCancelledError("Sandbox execution cancelled by user.")
 
         deadline = time.monotonic() + self.timeout
 
@@ -136,14 +143,24 @@ class PodmanSandbox(AbstractSandbox):
 
                 while selector.get_map():
 
+                    if self.cancel_event is not None and self.cancel_event.is_set():
+                        cancelled = True
+                        break
+
                     remaining = deadline - time.monotonic()
 
                     if remaining <= 0:
                         timed_out = True
                         break
 
+                    poll_timeout = (
+                        min(remaining, 0.25)
+                        if self.cancel_event is not None
+                        else remaining
+                    )
+
                     events = selector.select(
-                        timeout=remaining
+                        timeout=poll_timeout
                     )
 
                     for key, _ in events:
@@ -169,7 +186,7 @@ class PodmanSandbox(AbstractSandbox):
                     if output_limit_exceeded:
                         break
 
-            if not timed_out and not output_limit_exceeded:
+            if not timed_out and not output_limit_exceeded and not cancelled:
 
                 process.wait(
                     timeout=max(
@@ -193,6 +210,9 @@ class PodmanSandbox(AbstractSandbox):
             finally:
                 process.stdout.close()
                 process.stderr.close()
+
+        if cancelled:
+            raise RunCancelledError("Sandbox execution cancelled by user.")
 
         returncode = process.returncode
 

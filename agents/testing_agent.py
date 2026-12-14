@@ -18,13 +18,15 @@ class TestingAgent(ToolAgent):
         self,
         backend,
         tool_registry,
-        config
+        config,
+        **kwargs,
     ):
 
         super().__init__(
             backend=backend,
             tool_registry=tool_registry,
-            config=config
+            config=config,
+            **kwargs,
         )
 
         self._submission = None

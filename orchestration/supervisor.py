@@ -5,9 +5,12 @@ import json
 import hashlib
 import stat
 import re
+import threading
 from pathlib import Path
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+
+from runtime.events import ConsoleEventSink, EventSink, RunCancelledError
 
 if TYPE_CHECKING:
     from agents.developer_agent import DeveloperAgent
@@ -65,7 +68,9 @@ class Supervisor:
                  workspace_manager: WorkspaceManager, max_repairs: int = 2,
                  min_tests: int = 1, test_repairer=None, checkpoint_manager=None,
                  git_manager=None, auto_rollback: bool = False,
-                 mode: str = "maintenance", test_generator=None):
+                 mode: str = "maintenance", test_generator=None,
+                 event_sink: EventSink | None = None,
+                 cancel_event: threading.Event | None = None):
         if max_repairs < 0 or min_tests < 1:
             raise ValueError("Invalid repair limit or minimum test count.")
         self.developer = developer
@@ -81,6 +86,8 @@ class Supervisor:
             raise ValueError("Invalid supervisor mode.")
         self.mode = mode
         self.test_generator = test_generator
+        self.event_sink = event_sink if event_sink is not None else ConsoleEventSink()
+        self.cancel_event = cancel_event
         if mode == "development" and (checkpoint_manager is None or git_manager is None or test_generator is None):
             raise ValueError("Development requires checkpoints, Git and a test generator.")
         if auto_rollback and (git_manager is None or checkpoint_manager is None):
@@ -175,7 +182,7 @@ class Supervisor:
             result = git.checkpoint(project, label)
             git_events.append({"event": "checkpoint", "label": label,
                                "commit": result.commit, "changed": result.changed})
-            print(f"Git checkpoint: {result.commit} ({label})", flush=True)
+            self.event_sink.on_git_checkpoint(result.commit, label, result.changed)
             return result.commit
 
         def complete_counts(run):
@@ -204,7 +211,7 @@ class Supervisor:
                         capture("Before initial development")
                     development_started = True
                     checkpoint("development_running")
-                print("\n=== Initial development ===", flush=True)
+                self.event_sink.on_phase("development_running", "Initial development")
                 self.developer.run(
                     f"Implement the following task in the Rust crate {project}/ only. "
                     f"If it does not exist, initialize it with cargo_new using project={project}. "
@@ -216,6 +223,8 @@ class Supervisor:
                 capture("After initial development")
                 development_done = True
                 checkpoint("test_generation_pending")
+            except RunCancelledError as error:
+                return finish("paused", f"Initial development cancelled: {error}", resumable=True)
             except (RuntimeError, ValueError, OSError) as error:
                 return finish("needs_review", f"Initial development aborted: {error}", resumable=True)
 
@@ -229,7 +238,7 @@ class Supervisor:
                 if review_seed is None and existing is not None:
                     raise ValueError("Developer crate contains reserved independent_tests.rs.")
                 checkpoint("test_generation_running", active_snapshot=candidate.project)
-                print("\n=== Independent test generation ===", flush=True)
+                self.event_sink.on_phase("test_generation_running", "Independent test generation")
                 self.test_generator(candidate, task)
                 after = independent_test_bytes(candidate)
                 if not after.startswith(before) or not after[len(before):].strip():
@@ -239,6 +248,8 @@ class Supervisor:
                 review_seed = candidate.project
                 generation_done = True
                 checkpoint("review_pending")
+            except RunCancelledError as error:
+                return finish("paused", f"Test generation cancelled: {error}", resumable=True)
             except (RuntimeError, ValueError, OSError) as error:
                 return finish("needs_review", f"Test generation aborted: {error}", resumable=True)
 
@@ -258,9 +269,11 @@ class Supervisor:
         # repair candidates are never promoted; partial developer changes remain.
         # Review numbers are independent of repair counts (resume can add reviews).
         while True:
+            if self.cancel_event is not None and self.cancel_event.is_set():
+                return finish("paused", "Cancelled by user.", resumable=True)
             number = len(rounds) + 1
             checkpoint("review_pending")
-            print(f"\n=== Review {number} (repairs {repairs}/{self.max_repairs}) ===", flush=True)
+            self.event_sink.on_phase("review_running", f"Review {number} (repairs {repairs}/{self.max_repairs})")
             review_commit = None
             try:
                 if git is not None:
@@ -291,6 +304,8 @@ class Supervisor:
             )
             try:
                 report = self.tester.run_report(review_task)
+            except RunCancelledError as error:
+                return finish("paused", f"Review cancelled: {error}", resumable=True)
             except RuntimeError as error:
                 return finish("inconclusive", f"Review aborted: {error}", resumable=True)
             if report.project != snapshot.project:
@@ -381,7 +396,7 @@ class Supervisor:
                 repairs += 1
                 test_repairs += 1
                 checkpoint("test_repair_running", active_snapshot=candidate.project)
-                print(f"\n=== Test repair {test_repairs} ===", flush=True)
+                self.event_sink.on_phase("test_repair_running", f"Test repair {test_repairs}")
                 repair_task = (
                     f"Correct the verified test defect in {candidate.project}/tests/independent_tests.rs.\n"
                     f"Use only this snapshot: {candidate.project}.\n"
@@ -399,6 +414,8 @@ class Supervisor:
                     before = independent_test_digest(candidate)
                     self.test_repairer(candidate, repair_task)
                     after = independent_test_digest(candidate)
+                except RunCancelledError as error:
+                    return finish("paused", f"Test repair cancelled: {error}", resumable=True)
                 except (RuntimeError, ValueError, OSError) as error:
                     return finish("needs_review", f"Test repair aborted: {error}", resumable=True)
                 if before == after:
@@ -411,7 +428,7 @@ class Supervisor:
             if categories != {"implementation_defect"}:
                 return finish("needs_review", "Failure has no unambiguous verified implementation or test defect.")
 
-            print(f"\n=== Repair {repairs + 1}/{self.max_repairs} ===", flush=True)
+            self.event_sink.on_phase("implementation_repair_running", f"Repair {repairs + 1}/{self.max_repairs}")
             repair_task = (
                 f"Fix the implementation of the original Rust crate at {project}/.\n"
                 f"Maintenance goal: {task}\n"
@@ -438,6 +455,8 @@ class Supervisor:
             checkpoint("implementation_repair_running")
             try:
                 self.developer.run(repair_task)
+            except RunCancelledError as error:
+                return finish("paused", f"Implementation repair cancelled: {error}", resumable=True)
             except RuntimeError as error:
                 return finish("needs_review", f"Implementation repair aborted: {error}", resumable=True)
             if git is not None:

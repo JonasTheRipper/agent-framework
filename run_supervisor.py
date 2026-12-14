@@ -23,8 +23,11 @@ from tools.rust_tools import create_rust_tools
 from tools.tool_registry import ToolRegistry
 
 
+PROJECT_ROOT = Path(__file__).resolve().parent
+
+
 def load_config(name):
-    with open(f"config/{name}.yaml", encoding="utf-8") as file:
+    with (PROJECT_ROOT / "config" / f"{name}.yaml").open(encoding="utf-8") as file:
         return yaml.safe_load(file)
 
 

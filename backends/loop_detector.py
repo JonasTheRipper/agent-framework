@@ -91,7 +91,7 @@ class GenerationRecovery:
         self.max_retries = max_retries
         self.last_stats = RecoveryStats()
 
-    def generate(self, send, payload):
+    def generate(self, send, payload, *, on_retry=None):
         self.last_stats = stats = RecoveryStats()
         for attempt in range(self.max_retries + 1):
             request = dict(payload)
@@ -110,7 +110,11 @@ class GenerationRecovery:
                     stats.failed = True
                     raise
                 stats.retries += 1
-                print('\n[Reasoning loop detected; discarding stream and retrying.]', flush=True)
+                message = 'Reasoning loop detected; discarding stream and retrying.'
+                if on_retry is not None:
+                    on_retry(message)
+                else:
+                    print(f'\n[{message}]', flush=True)
                 continue
             except BaseException:
                 if stats.loops_detected:

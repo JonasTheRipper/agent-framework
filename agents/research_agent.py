@@ -5,10 +5,10 @@ from tools.research_tools import create_research_tools, create_research_report_t
 
 
 class ResearchAgent(ToolAgent):
-    def __init__(self, backend, tool_registry, config, research_tools):
+    def __init__(self, backend, tool_registry, config, research_tools, **kwargs):
         if tool_registry.get_schemas():
             raise ValueError("ResearchAgent requires a dedicated empty ToolRegistry")
-        super().__init__(backend=backend, tool_registry=tool_registry, config=config)
+        super().__init__(backend=backend, tool_registry=tool_registry, config=config, **kwargs)
         self.research_tools = research_tools
         self._submission = None
         self._question = ''

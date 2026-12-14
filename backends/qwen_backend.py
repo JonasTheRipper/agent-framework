@@ -1,7 +1,9 @@
 
 import json
+import threading
 import urllib.request
 import urllib.error
+from runtime.events import ConsoleEventSink, EventSink, RunCancelledError
 from .loop_detector import LoopDetector, GenerationRecovery
 from .abstract_backend import (
     AbstractBackend,
@@ -11,7 +13,13 @@ from .abstract_backend import (
 
 class QwenBackend(AbstractBackend):
 
-    def __init__(self, config: dict):
+    def __init__(
+        self,
+        config: dict,
+        *,
+        event_sink: EventSink | None = None,
+        cancel_event: threading.Event | None = None,
+    ):
 
         self.base_url = config["base_url"].rstrip("/")
         self.model = config["model"]
@@ -23,6 +31,12 @@ class QwenBackend(AbstractBackend):
         self.show_reasoning = config.get(
             "show_reasoning", True
         )
+        self.event_sink = (
+            event_sink
+            if event_sink is not None
+            else ConsoleEventSink(show_reasoning=self.show_reasoning)
+        )
+        self.cancel_event = cancel_event
         self.generation_recovery = GenerationRecovery(
             max_retries=config.get("max_generation_retries", 1)
         )
@@ -35,12 +49,16 @@ class QwenBackend(AbstractBackend):
             "dry_penalty_last_n": config.get("dry_penalty_last_n", 2048),
         }
 
+    def _check_cancelled(self) -> None:
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            raise RunCancelledError("Generation cancelled by user.")
 
     def generate(
         self,
         messages: list[dict],
         tools: list[dict] | None = None
     ) -> ModelResponse:
+        self._check_cancelled()
 
         payload = {
             "model": self.model,
@@ -64,7 +82,8 @@ class QwenBackend(AbstractBackend):
 
             return self.generation_recovery.generate(
                 self._send_stream_request,
-                payload
+                payload,
+                on_retry=self.event_sink.on_recovery,
             )
 
         response = self._send_request(payload)
@@ -143,10 +162,9 @@ class QwenBackend(AbstractBackend):
         timings = {}
 
         finish_reason = None
-        current_section = None
         stream_finished = False
 
-        print("\n--- Live Inference ---", flush=True)
+        self.event_sink.on_stream_start()
 
         try:
             with urllib.request.urlopen(
@@ -155,6 +173,7 @@ class QwenBackend(AbstractBackend):
             ) as response:
 
                 for raw_line in response:
+                    self._check_cancelled()
 
                     line = raw_line.decode("utf-8").strip()
 
@@ -205,25 +224,13 @@ class QwenBackend(AbstractBackend):
                         detector.feed(reasoning_delta)
 
                         reasoning += reasoning_delta
-
-                        if self.show_reasoning:
-
-                            if current_section != "reasoning":
-                                print("\n[Thinking]")
-                                current_section = "reasoning"
-
-                            self._print_delta(reasoning_delta)
+                        self.event_sink.on_stream_delta("reasoning", reasoning_delta)
 
 
                     if content_delta:
 
                         content += content_delta
-
-                        if current_section != "content":
-                            print("\n[Response]")
-                            current_section = "content"
-
-                        self._print_delta(content_delta)
+                        self.event_sink.on_stream_delta("content", content_delta)
 
                     for call in delta.get("tool_calls") or []:
 
@@ -240,10 +247,7 @@ class QwenBackend(AbstractBackend):
                                 }
                             }
 
-                            print(
-                                "\n[Generating Tool Call]",
-                                flush=True
-                            )
+                            self.event_sink.on_stream_tool_call()
 
                         target = tool_calls[index]
 
@@ -276,7 +280,7 @@ class QwenBackend(AbstractBackend):
                 f"Streaming connection failed: {error}"
             ) from error
 
-        print("\n", flush=True)
+        self.event_sink.on_stream_end()
 
         if not stream_finished or finish_reason is None:
             raise RuntimeError(

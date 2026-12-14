@@ -6,3 +6,5 @@ __pycache__/
 .env.*
 *.log
 versions/
+runs/
+research_results/

@@ -169,6 +169,31 @@ class GitManager:
             return ""
         return self._git(repo, "log", "-n", "30", "--oneline", self.REF).stdout.decode(errors="replace")
 
+    def history_entries(self, project: str, limit: int = 30) -> list[dict]:
+        """Return structured commit history for API/UI consumers."""
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError("Invalid history limit.")
+        repo = self._repo(project)
+        if self._head(repo) is None:
+            return []
+        raw = self._git(
+            repo, "log", "-n", str(limit),
+            "--format=%H%x1f%aI%x1f%s%x1e", self.REF
+        ).stdout.decode(errors="replace")
+        entries = []
+        for record in raw.split("\x1e"):
+            record = record.strip()
+            if not record:
+                continue
+            parts = record.split("\x1f", 2)
+            if len(parts) == 3:
+                entries.append({
+                    "commit": parts[0],
+                    "timestamp": parts[1],
+                    "message": parts[2],
+                })
+        return entries
+
     def diff(self, project: str, before: str, after: str) -> str:
         for revision in (before, after):
             if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
@@ -178,6 +203,20 @@ class GitManager:
             self._git(repo, "cat-file", "-e", revision + "^{commit}")
         return self._git(repo, "diff", "--no-ext-diff", "--no-textconv", "--stat",
                          before, after, "--").stdout.decode(errors="replace")
+
+    def unified_diff(self, project: str, before: str, after: str, *, max_bytes: int = 256 * 1024) -> str:
+        """Return bounded unified diff text for UI inspection."""
+        for revision in (before, after):
+            if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
+                raise ValueError("Use full Git commit IDs.")
+        repo = self._repo(project)
+        for revision in (before, after):
+            self._git(repo, "cat-file", "-e", revision + "^{commit}")
+        raw = self._git(repo, "diff", "--no-ext-diff", "--no-textconv",
+                        before, after, "--").stdout
+        if len(raw) > max_bytes:
+            return raw[:max_bytes].decode(errors="replace") + "\n... [diff truncated]\n"
+        return raw.decode(errors="replace")
 
 
     def test_inputs_unchanged(self, project: str, before: str, after: str) -> bool:
