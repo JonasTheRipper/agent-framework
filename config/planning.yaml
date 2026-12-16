@@ -1,0 +1,13 @@
+# Standalone planning only. Existing supervisor and agents are unchanged.
+planning:
+  backend: qwen
+  planning_limits:
+    max_attempts: 3
+    max_request_tokens: 6144
+    max_completion_tokens: 16000
+    max_task_chars: 24000
+  plan_limits:
+    max_tasks: 12
+    min_task_completion_tokens: 1000
+    max_task_completion_tokens: 15000
+    max_planned_completion_tokens: 100000

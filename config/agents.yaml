@@ -60,9 +60,9 @@ agents:
       - Prefer concise reasoning followed by a concrete action.
 
   rust_developer:
-    max_tool_calls: 80
     max_iterations: 40
-    max_total_tokens: 600000
+    max_tool_calls: 80
+    max_total_tokens: 1500000
     max_completion_tokens: 60000
     require_approval: false
     system_prompt: |

@@ -5,7 +5,7 @@ backends:
     type: qwen
     base_url: http://127.0.0.1:8080/v1
     model: qwen
-    max_tokens: 8192
+    max_tokens: 16384
     timeout: 600
     max_generation_retries: 1
     repeat_penalty: 1.0

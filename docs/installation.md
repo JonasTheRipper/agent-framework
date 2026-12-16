@@ -167,18 +167,13 @@ podman run --rm -i --pull=never --network=none --userns=keep-id \
   "$image" -f 1 -l 1 -layout -enc UTF-8 - - < paper.pdf
 ```
 
-## 7. Idempotent Feature Installers
+## 7. Dedicated Workspaces for Planned Execution (Optional)
 
-If setting up from an older checkout or verifying instrumentation, each feature ships an idempotent `--check` / apply script:
+If you use `run_planned_supervisor.py`, provision two additional empty mounted ext4 filesystems (separate from the baseline `/srv/agent-workspaces/rust` and `/srv/agent-workspaces/testing` mounts) so planned runs cannot see baseline crates:
 
 ```bash
-python enable_observability.py --check
-python enable_loop_metrics.py --check
-python enable_research_integration.py --check
-python enable_line_editing.py --check
-python enable_supervisor_budgets.py --check
-python enable_progress_detector.py --check
-python enable_context_manager.py --check
+df -h /srv/agent-images
+sudo bash setup_planned_workspaces.sh jb
 ```
 
-Do not re-run older installers (`enable_observability.py`, etc.) over already-patched files (`run_supervisor.py` / `orchestration/supervisor.py`).
+This creates and mounts `/srv/agent-workspaces/planned-rust` (4 GiB) and `/srv/agent-workspaces/planned-testing` (8 GiB) without overwriting existing images or mountpoints. Reattach the same images after a host reboot before continuing a planned run.

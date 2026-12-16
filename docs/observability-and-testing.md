@@ -59,8 +59,12 @@ python -m pytest -v tests/test_line_editing.py
 python -m pytest -v tests/test_supervisor_budgets.py
 python -m pytest -v tests/test_progress_detector.py
 python -m pytest -v tests/test_context_manager.py
+python -m pytest -v tests/test_planning_agent.py tests/test_task_scheduler.py tests/test_task_context.py tests/test_planned_supervisor.py tests/test_research_artifact.py tests/test_planned_budget.py
 python -m pytest -v tests/test_research.py tests/test_document_research.py tests/test_pdf_research.py tests/test_research_persistence.py tests/test_research_efficiency.py
 python -m pytest -v tests/test_research_integration.py
+
+# Planned supervisor preflight check (offline)
+python run_planned_supervisor.py --check
 
 # Syntax / bytecode check
 python -m py_compile run_supervisor.py orchestration/supervisor.py orchestration/supervisor_budget.py run_research.py backends/qwen_backend.py tools/filesystem_tools.py tools/line_editing.py

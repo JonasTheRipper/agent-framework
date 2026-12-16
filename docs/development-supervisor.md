@@ -115,9 +115,6 @@ Before appending `FRAMEWORK_BUDGET`, `ContextManager` (configured in `config/con
 - **Superseded Cargo runs**: A newer complete `cargo_check`, `cargo_build`, or `cargo_test` result (not timed out/truncated/malformed) replaces older complete results for the identical command with a compact historical JSON marker retaining status and aggregate counts.
 - Unmatched/duplicated call IDs or an unfinished batch leave the message view unchanged.
 
-> [!NOTE]
-> If you ever restore `run_supervisor.py.pre_supervisor_budgets` and `orchestration/supervisor.py.pre_supervisor_budgets` (only while all agents are stopped), note that split-budget checkpoints cannot be meaningfully resumed by the older supervisor.
-
 ## Checkpoints & Resume
 
 List recorded supervisor runs:

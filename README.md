@@ -44,6 +44,7 @@ flowchart TD
 | `TestingAgent` | Runs tests in an isolated snapshot, classifies findings by root cause, and submits `TestReport` |
 | `TestRepairAgent` | Fixes verified defects in independent tests without touching implementation code |
 | `Supervisor` | Deterministic orchestration: initial development, test generation, review, split repair/review budgets, budget awareness, checkpoints, and rollback |
+| `PlanningAgent` & `PlannedSupervisor` | Decomposes large specs into validated task DAGs (`run_planning.py`) and executes/verifies them sequentially in fresh subprocesses (`run_planned_supervisor.py`) |
 | `ProgressDetector` & `ContextManager` | Detects stalled/repeated tool-outcome loops (`ProgressStalledError`) and compacts superseded historical tool outputs in the model view |
 | `ResearchCoordinator` | Opt-in synchronous bridge allowing `DeveloperAgent` to call `request_research(question)` within strict limits |
 | `ResearchAgent` | Standalone web & PDF research with SQLite FTS5 persistence, budget awareness, ranked search, and source-ID citations |
@@ -57,7 +58,7 @@ flowchart TD
 agent-framework/
 ├── agents/                 # Agent roles (ToolAgent, Developer, Testing, Research)
 ├── backends/               # QwenBackend, LoopDetector, GenerationRecovery
-├── config/                 # backends.yaml, agents.yaml, sandboxes.yaml, supervisor.yaml, progress.yaml, context.yaml, research.yaml
+├── config/                 # backends.yaml, agents.yaml, sandboxes.yaml, supervisor.yaml, progress.yaml, context.yaml, planning.yaml, research.yaml
 ├── docs/                   # Detailed documentation
 ├── observability/          # RunLogger, metrics aggregation, instrumentation wrappers
 ├── orchestration/          # Supervisor, WorkspaceManager, CheckpointManager, GitManager, ResearchCoordinator
@@ -69,8 +70,15 @@ agent-framework/
 ├── tasks/                  # Multiline task prompt files
 ├── Containerfile.pdf       # Isolated Poppler (`pdftotext`) container image definition
 ├── run_supervisor.py       # Supervised development & maintenance CLI
+├── run_planning.py         # Task DAG planning & offline validation CLI
+├── run_task_scheduler.py   # Persistent task-state initialization & inspection CLI
+├── run_task_context.py     # Fresh task-context preview & inspection CLI
+├── run_planned_supervisor.py # Sequential multi-task planned execution CLI
 ├── run_research.py         # Standalone research, knowledge-store & checkpoint CLI
 ├── run_git_checkpoint.py   # Manual project Git checkpoint/diff/restore CLI
+├── plans/                  # Local generated task plans (gitignored)
+├── task_states/            # Local planned-execution state & attempt artifacts (gitignored)
+├── task_workspace_claims/  # Dedicated workspace reservations for planned runs (gitignored)
 ├── runs/                   # Local supervisor checkpoints, ledgers, events & metrics (gitignored)
 ├── research_runs/          # Local research checkpoints, events & metrics (gitignored)
 ├── research_knowledge/     # Local SQLite FTS5 document cache (gitignored)
@@ -125,7 +133,8 @@ All detailed guides live in [`docs/`](docs/):
 
 - **[Installation & Environment Setup](docs/installation.md)** — Arch Linux prerequisites, `llama.cpp`/Qwen server, mounted loop workspaces, digest-pinned Podman images, SearXNG, PDF parser image (`Containerfile.pdf`), SQLite FTS5, and update installers.
 - **[Configuration Reference](docs/configuration.md)** — All options in `backends.yaml`, `agents.yaml`, `sandboxes.yaml`, `research.yaml`, and `.gitignore` hygiene.
-- **[Development Supervisor, Git & Line Editing](docs/development-supervisor.md)** — Development & maintenance modes, checkpoints & resume, Git version control & rollback, opt-in `request_research` integration, and line-based file editing tools.
+- **[Development Supervisor, Git & Line Editing](docs/development-supervisor.md)** — Development & maintenance modes, split budgets, progress detection, context compaction, checkpoints, Git rollback, opt-in `request_research`, and line-editing tools.
+- **[Planned Execution](docs/planned-execution.md)** — Multi-task DAG planning (`run_planning.py`), persistent task state (`run_task_scheduler.py`), fresh task contexts (`run_task_context.py`), and sequential planned execution & criterion verification (`run_planned_supervisor.py`).
 - **[ResearchAgent Guide](docs/research-agent.md)** — HTML & PDF research, document cache, ranked keyword search, SQLite FTS5 knowledge store, budget awareness (`FRAMEWORK_BUDGET`), checkpoints, and report schemas.
 - **[Observability, Metrics & Testing](docs/observability-and-testing.md)** — `events.jsonl` and `metrics.json` for Supervisor and Research runs, loop recovery metrics, pytest commands, and troubleshooting.
 - **[Security Model, Limits & Roadmap](docs/security-and-limits.md)** — Sandbox isolation, network/DNS/TLS pinning, PDF parser containment, prompt-injection boundaries, and known limitations.

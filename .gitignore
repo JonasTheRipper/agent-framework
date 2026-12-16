@@ -4,6 +4,9 @@
 /research_results/
 /research_knowledge/
 /versions/
+/plans/
+/task_states/
+/task_workspace_claims/
 
 # Python
 .venv/
@@ -15,3 +18,4 @@ __pycache__/
 .env.**.zip
 *.zip
 *.pre_*
+*.log

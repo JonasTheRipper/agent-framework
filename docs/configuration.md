@@ -114,6 +114,25 @@ context:
 - `min_tool_chars`: minimum character length of an original tool result before compaction is considered (applied only if replacement shrinks it).
 - `soft_limit_chars`: advisory character target measured on the serialized message list before appending `FRAMEWORK_BUDGET` (exceeding it is reported, not refused). Note that compacting older messages can change the prompt prefix and affect KV/prompt-cache hits; measure actual savings on `llama-server`.
 
+## `config/planning.yaml`
+
+Configures `PlanningAgent` request caps and structural limits for generated task DAGs:
+
+```yaml
+planning:
+  backend: qwen
+  planning_limits:
+    max_attempts: 3
+    max_request_tokens: 6144
+    max_completion_tokens: 16000
+    max_task_chars: 24000
+  plan_limits:
+    max_tasks: 12
+    min_task_completion_tokens: 1000
+    max_task_completion_tokens: 15000
+    max_planned_completion_tokens: 100000
+```
+
 ## `config/research.yaml`
 
 Configures SearXNG, HTML/PDF fetching, the SQLite FTS5 knowledge store, and the `ResearchAgent`:
@@ -180,7 +199,12 @@ __pycache__/
 *.log
 versions/
 runs/
+plans/
+task_states/
+task_workspace_claims/
 research_results/
 research_knowledge/
 research_runs/
+*.zip
+*.pre_*
 ```
